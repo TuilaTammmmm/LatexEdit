@@ -66,6 +66,22 @@ const TEMPLATE_AUTO_GENERATED_KEYWORDS = [
   "danh mục từ viết tắt",
 ];
 
+const UNNUMBERED_MATTER_KEYWORDS = [
+  "lời cảm ơn",
+  "cảm ơn",
+  "tóm tắt",
+  "lời mở đầu",
+  "danh mục từ viết tắt",
+  "danh sách bảng biểu",
+  "danh sách hình vẽ",
+  "mục lục",
+  "tài liệu tham khảo",
+  "acknowledgement",
+  "abstract",
+  "bibliography",
+  "references",
+];
+
 export function buildSplitPlan(
   parsed: ParsedDocx,
   template?: TemplateRecord
@@ -113,9 +129,15 @@ export function buildSplitPlan(
     usedPaths.add(targetPath);
 
     let latexContent = emitSectionLatex(sec);
-    if (kind === "matter" || kind === "abstract") {
-      // Strip \chapter{...} if it came from a heading, replace with \chapter*{...}
-      latexContent = latexContent.replace(/^\\chapter\{([^}]*)\}/m, "\\thispagestyle{plain}\n\\chapter*{$1}");
+    const isUnnumberedMatter = UNNUMBERED_MATTER_KEYWORDS.some((kw) =>
+      lowerTitle.includes(kw)
+    );
+    if (kind === "matter" || kind === "abstract" || isUnnumberedMatter) {
+      // Unnumbered front/back matter must use \chapter*{...} so it doesn't increment chapter numbers
+      latexContent = latexContent.replace(
+        /^\\chapter\{([^}]*)\}/m,
+        "\\thispagestyle{plain}\n\\chapter*{$1}"
+      );
       if (!latexContent.includes("\\chapter*")) {
         latexContent = `\\thispagestyle{plain}\n\\chapter*{${escapeLatex(sec.title)}}\n\n${latexContent}`;
       }

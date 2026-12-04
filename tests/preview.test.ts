@@ -94,4 +94,27 @@ Nội dung 2.
     expect(pages[0]).toContain("Chương 1");
     expect(pages[1]).toContain("Chương 2");
   });
+
+  it("does not split table cells on escaped \\& and generates clickable TOC hyperlinks", () => {
+    const tex = `
+\\tableofcontents
+\\chapter{Phần một}
+\\begin{tabularx}{\\textwidth}{X X}
+\\toprule
+Mục & Nội dung \\\\
+\\midrule
+1 & Tiếp đón \\& đặt lịch \\\\
+\\bottomrule
+\\end{tabularx}
+`;
+    const pages = renderLatexPages(tex, {});
+    expect(pages.length).toBeGreaterThanOrEqual(2);
+    // TOC page contains clickable anchor to chapter
+    expect(pages[0]).toContain('href="#toc-heading-0"');
+    expect(pages[0]).toContain("1. Phần một");
+    // Table row has exactly 2 <td> cells (not split on \&)
+    const tdMatches = pages[1].match(/<td/g) ?? [];
+    expect(tdMatches).toHaveLength(2);
+    expect(pages[1]).toContain("Tiếp đón &amp; đặt lịch");
+  });
 });

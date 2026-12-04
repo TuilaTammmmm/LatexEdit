@@ -116,7 +116,8 @@ function renderTableBlock(body: string, assetUrlMap: Record<string, string>): st
   if (rows.length === 0) return "";
 
   const htmlRows = rows.map((row, idx) => {
-    const cells = row.split("&").map((c) => {
+    // Split only on unescaped '&' (not '\&') so escaped ampersands inside cells stay intact
+    const cells = row.split(/(?<!\\)&/).map((c) => {
       let cellText = c.trim();
       let colSpan = 1;
       const mcMatch = cellText.match(/^\\multicolumn\{(\d+)\}\{[^}]*\}\{([\s\S]*)\}$/);
@@ -247,6 +248,9 @@ function stripPreambleNoise(src: string): string {
   out = out.replace(/\\makeatletter[\s\S]*?\\makeatother/g, "");
   out = out.replace(/\\begin\{titlepage\}[\s\S]*?\\end\{titlepage\}/g, "");
 
+  // Preserve \tableofcontents as a clickable TOC page marker
+  out = out.replace(/\\tableofcontents\b/g, "\n\n\u0000PAGEBREAK\u0000\n\n\\begin{tocmarker}\\end{tocmarker}\n\n\u0000PAGEBREAK\u0000\n\n");
+
   // Convert explicit \newpage / \clearpage into pagebreak markers
   out = out.replace(/\\(?:newpage|clearpage|cleardoublepage)\b/g, "\n\n\u0000PAGEBREAK\u0000\n\n");
 
@@ -284,6 +288,8 @@ interface RenderedBlock {
   html: string;
   weight: number;
   startsNewPage?: boolean;
+  tocEntry?: { id: string; level: number; title: string; chapterNum?: number };
+  isTocMarker?: boolean;
 }
 
 export function renderLatexPages(
@@ -295,11 +301,20 @@ export function renderLatexPages(
   let src = stripPreambleNoise(expandedIncludes);
 
   const placeholders: RenderedBlock[] = [];
-  const stash = (html: string, weight: number, startsNewPage = false) => {
+  const stash = (
+    html: string,
+    weight: number,
+    startsNewPage = false,
+    extra?: Partial<RenderedBlock>
+  ) => {
     const idx = placeholders.length;
-    placeholders.push({ html, weight, startsNewPage });
+    placeholders.push({ html, weight, startsNewPage, ...extra });
     return `\n\n\u0000BLOCK${idx}\u0000\n\n`;
   };
+
+  src = src.replace(/\\begin\{tocmarker\}\\end\{tocmarker\}/g, () =>
+    stash("", 2600, true, { isTocMarker: true })
+  );
 
   src = src.replace(/\\begin\{covercard\}([\s\S]*?)\\end\{covercard\}/g, (_, inner: string) => {
     const getVal = (prefix: string) => {
@@ -436,36 +451,47 @@ export function renderLatexPages(
   );
 
   let chapIndex = 0;
+  let headingCounter = 0;
   src = src.replace(/^\\chapter(\*?)\{([^\n{}]+)\}$/gm, (_, star: string, title: string) => {
+    const hid = `toc-heading-${headingCounter++}`;
     if (star) {
       return stash(
-        `<h1 class="text-2xl font-normal tracking-wide uppercase text-zinc-900 text-right mt-6 mb-10">${renderInline(title, assetUrlMap)}</h1>`,
+        `<h1 id="${hid}" class="text-2xl font-normal tracking-wide uppercase text-zinc-900 text-right mt-6 mb-10">${renderInline(title, assetUrlMap)}</h1>`,
         320,
-        true
+        true,
+        { tocEntry: { id: hid, level: 0, title: title.trim() } }
       );
     }
     chapIndex++;
+    const num = chapIndex;
     return stash(
-      `<div class="mt-4 mb-8 text-right space-y-3">` +
-        `<div class="inline-flex items-center gap-3 text-3xl font-light text-zinc-800 border-l-2 border-zinc-800 pl-3">${chapIndex}</div>` +
+      `<div id="${hid}" class="mt-4 mb-8 text-right space-y-3">` +
+        `<div class="inline-flex items-center gap-3 text-3xl font-light text-zinc-800 border-l-2 border-zinc-800 pl-3">${num}</div>` +
         `<h1 class="text-2xl font-normal tracking-wide uppercase text-zinc-900">${renderInline(title, assetUrlMap)}</h1>` +
       `</div>`,
       360,
-      true
+      true,
+      { tocEntry: { id: hid, level: 1, title: title.trim(), chapterNum: num } }
     );
   });
-  src = src.replace(/^\\section\*?\{([^\n{}]+)\}$/gm, (_, title) =>
-    stash(
-      `<h2 class="text-lg font-bold text-zinc-900 mt-5 mb-2">${renderInline(title, assetUrlMap)}</h2>`,
-      180
-    )
-  );
-  src = src.replace(/^\\subsection\*?\{([^\n{}]+)\}$/gm, (_, title) =>
-    stash(
-      `<h3 class="text-base font-semibold text-zinc-800 mt-4 mb-1.5">${renderInline(title, assetUrlMap)}</h3>`,
-      140
-    )
-  );
+  src = src.replace(/^\\section\*?\{([^\n{}]+)\}$/gm, (_, title: string) => {
+    const hid = `toc-heading-${headingCounter++}`;
+    return stash(
+      `<h2 id="${hid}" class="text-lg font-bold text-zinc-900 mt-5 mb-2">${renderInline(title, assetUrlMap)}</h2>`,
+      180,
+      false,
+      { tocEntry: { id: hid, level: 2, title: title.trim() } }
+    );
+  });
+  src = src.replace(/^\\subsection\*?\{([^\n{}]+)\}$/gm, (_, title: string) => {
+    const hid = `toc-heading-${headingCounter++}`;
+    return stash(
+      `<h3 id="${hid}" class="text-base font-semibold text-zinc-800 mt-4 mb-1.5">${renderInline(title, assetUrlMap)}</h3>`,
+      140,
+      false,
+      { tocEntry: { id: hid, level: 3, title: title.trim() } }
+    );
+  });
   src = src.replace(/^\\subsubsection\*?\{([^\n{}]+)\}$/gm, (_, title) =>
     stash(
       `<h4 class="text-sm font-semibold text-zinc-700 mt-3 mb-1">${renderInline(title, assetUrlMap)}</h4>`,
@@ -482,6 +508,8 @@ export function renderLatexPages(
   let currentPage: string[] = [];
   let currentWeight = 0;
   const PAGE_BUDGET = 2800;
+  let tocPageIndex = -1;
+  const collectedToc: Array<{ id: string; level: number; title: string; chapterNum?: number; pageNum: number }> = [];
 
   const flushPage = () => {
     if (currentPage.length > 0) {
@@ -501,10 +529,19 @@ export function renderLatexPages(
     if (blockMatch) {
       const b = placeholders[Number(blockMatch[1])];
       if (!b) continue;
+      if (b.isTocMarker) {
+        flushPage();
+        tocPageIndex = pages.length;
+        pages.push(["__TOC_PLACEHOLDER__"]);
+        continue;
+      }
       if (b.startsNewPage && currentPage.length > 0) {
         flushPage();
       } else if (currentWeight + b.weight > PAGE_BUDGET && currentPage.length > 0) {
         flushPage();
+      }
+      if (b.tocEntry) {
+        collectedToc.push({ ...b.tocEntry, pageNum: pages.length + 1 });
       }
       currentPage.push(b.html);
       currentWeight += b.weight;
@@ -525,6 +562,28 @@ export function renderLatexPages(
   }
 
   flushPage();
+
+  if (tocPageIndex >= 0) {
+    const tocItemsHtml = collectedToc
+      .map((entry) => {
+        const indent = entry.level === 2 ? "pl-5" : entry.level === 3 ? "pl-10 text-xs" : "font-bold text-[#642b33] pt-2";
+        const label = entry.chapterNum ? `${entry.chapterNum}. ${entry.title}` : entry.title;
+        return (
+          `<a href="#${entry.id}" class="flex items-baseline justify-between gap-2 py-1 hover:underline text-zinc-800 ${indent}">` +
+            `<span class="shrink-0">${escapeHtml(label)}</span>` +
+            `<span class="flex-1 border-b border-dotted border-zinc-400 mx-1"></span>` +
+            `<span class="shrink-0 text-xs text-zinc-600 font-mono">${entry.pageNum}</span>` +
+          `</a>`
+        );
+      })
+      .join("");
+
+    pages[tocPageIndex] = [
+      `<h1 class="text-2xl font-normal tracking-wide uppercase text-zinc-900 text-right mt-4 mb-8">Mục lục</h1>` +
+        `<nav class="space-y-0.5 text-sm">${tocItemsHtml}</nav>`,
+    ];
+  }
+
   return pages.map((items) => items.join("\n"));
 }
 

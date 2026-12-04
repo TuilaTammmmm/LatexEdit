@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -8,6 +8,8 @@ import {
   FileText,
   Image as ImageIcon,
   Printer,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { renderLatexPages } from "@/lib/preview/latex-to-html";
 import { analyzeLatexProject } from "@/lib/preview/diagnostics";
@@ -30,6 +32,20 @@ export function PreviewPane({
   onJumpToFile,
 }: PreviewPaneProps) {
   const [activeTab, setActiveTab] = useState<"pdf" | "errors">("pdf");
+  const [zoom, setZoom] = useState<number>(80);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const handlePreviewClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const anchor = (e.target as HTMLElement).closest('a[href^="#toc-heading-"]');
+    if (!anchor) return;
+    e.preventDefault();
+    const id = anchor.getAttribute("href")?.slice(1);
+    if (!id || !scrollRef.current) return;
+    const target = scrollRef.current.querySelector(`#${CSS.escape(id)}`);
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
 
   const mainContent = textFilesMap[mainFile] ?? "";
 
@@ -90,18 +106,53 @@ export function PreviewPane({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => window.print()}
-          title="In hoặc Lưu thành PDF qua trình duyệt"
-          className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 transition shrink-0"
-        >
-          <Printer className="w-3 h-3 text-indigo-300" />
-          <span>In / Lưu PDF</span>
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {activeTab === "pdf" && (
+            <div className="inline-flex items-center bg-white/5 border border-white/10 rounded-md px-1 py-0.5 text-[11px] text-zinc-200">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(40, z - 10))}
+                title="Thu nhỏ"
+                className="p-0.5 hover:text-white"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom(100)}
+                title="Đặt về 100% A4"
+                className="px-1.5 font-mono text-[11px] hover:text-white"
+              >
+                {zoom}%
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(180, z + 10))}
+                title="Phóng to"
+                className="p-0.5 hover:text-white"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => window.print()}
+            title="In hoặc Lưu thành PDF qua trình duyệt"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 transition shrink-0"
+          >
+            <Printer className="w-3 h-3 text-indigo-300" />
+            <span className="hidden sm:inline">In / Lưu PDF</span>
+          </button>
+        </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-6 print:p-0 bg-[#181a22] print:bg-white">
+      <div
+        ref={scrollRef}
+        onClick={handlePreviewClick}
+        className="flex-1 overflow-auto p-6 print:p-0 bg-[#181a22] print:bg-white"
+      >
         {activeTab === "errors" ? (
           <div className="max-w-2xl mx-auto space-y-2">
             {diagnostics.length === 0 ? (
@@ -166,11 +217,14 @@ export function PreviewPane({
             Chưa có nội dung trong {mainFile}.
           </div>
         ) : (
-          <div className="space-y-6 print:space-y-0">
+          <div
+            style={{ zoom: `${zoom}%` }}
+            className="space-y-6 print:space-y-0 min-w-[794px] w-fit mx-auto"
+          >
             {pages.map((pageHtml, idx) => (
               <article
                 key={idx}
-                className="bg-white text-zinc-900 rounded-sm shadow-2xl print:shadow-none px-12 py-12 max-w-[794px] min-h-[1040px] mx-auto font-['Times_New_Roman',Times,serif] flex flex-col justify-between print:break-after-page overflow-hidden"
+                className="bg-white text-zinc-900 rounded-sm shadow-2xl print:shadow-none px-12 py-12 w-[794px] min-w-[794px] min-h-[1123px] shrink-0 font-['Times_New_Roman',Times,serif] flex flex-col justify-between print:break-after-page overflow-hidden"
               >
                 <div
                   className="prose prose-sm max-w-none"
