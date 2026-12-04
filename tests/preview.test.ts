@@ -1,0 +1,66 @@
+import { describe, it, expect } from "vitest";
+import { renderLatexPreview } from "@/lib/preview/latex-to-html";
+
+describe("LaTeX-to-HTML & KaTeX previewer", () => {
+  it("renders headings, bold/italic formatting, and escapes raw HTML to prevent XSS", () => {
+    const tex = `
+\\chapter{Khảo sát}
+\\section{Mục tiêu}
+Đoạn văn \\textbf{quan trọng} và \\textit{lưu ý} <script>alert(1)</script>.
+`;
+    const html = renderLatexPreview(tex, {});
+    expect(html).toContain("<h1");
+    expect(html).toContain("Khảo sát");
+    expect(html).toContain("<h2");
+    expect(html).toContain("Mục tiêu");
+    expect(html).toContain("<strong>quan trọng</strong>");
+    expect(html).toContain("<em>lưu ý</em>");
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;");
+  });
+
+  it("renders inline and display math using KaTeX without throwing on invalid math", () => {
+    const tex = `
+Công thức $x^2 + y^2 = z^2$ và:
+\\[
+  \\frac{a}{b}
+\\]
+Và lỗi cú pháp $\\unknowncommand{$ vẫn không crash.
+`;
+    const html = renderLatexPreview(tex, {});
+    expect(html).toContain("katex");
+    expect(html).toContain("vẫn không crash");
+  });
+
+  it("renders itemize, enumerate, tables, and resolves \\includegraphics from assetUrlMap", () => {
+    const tex = `
+\\begin{itemize}
+  \\item Mục A
+  \\item Mục B
+\\end{itemize}
+\\begin{figure}[H]
+  \\centering
+  \\includegraphics[width=0.8\\textwidth]{Figures/fig-01.png}
+  \\caption{Sơ đồ kiến trúc}
+\\end{figure}
+\\begin{tabularx}{\\textwidth}{X X}
+\\toprule
+Cột 1 & Cột 2 \\\\
+\\midrule
+Dòng 1 & Giá trị \\\\
+\\bottomrule
+\\end{tabularx}
+`;
+    const html = renderLatexPreview(tex, {
+      "Figures/fig-01.png": "blob:http://localhost:3000/123",
+    });
+
+    expect(html).toContain("<ul");
+    expect(html).toContain("<li>Mục A</li>");
+    expect(html).toContain('src="blob:http://localhost:3000/123"');
+    expect(html).toContain("Sơ đồ kiến trúc");
+    expect(html).toContain("<table");
+    expect(html).toContain("Cột 1");
+    expect(html).toContain("Giá trị");
+  });
+});
