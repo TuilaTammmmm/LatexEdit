@@ -21,6 +21,40 @@ function renderMath(tex: string, displayMode: boolean): string {
   }
 }
 
+function replaceBalancedCmd(
+  input: string,
+  cmd: string,
+  wrap: (inner: string) => string
+): string {
+  const needle = `\\${cmd}{`;
+  let out = "";
+  let i = 0;
+  while (i < input.length) {
+    const idx = input.indexOf(needle, i);
+    if (idx === -1) {
+      out += input.slice(i);
+      break;
+    }
+    out += input.slice(i, idx);
+    let depth = 1;
+    let j = idx + needle.length;
+    while (j < input.length && depth > 0) {
+      if (input[j] === "{" && input[j - 1] !== "\\") depth++;
+      else if (input[j] === "}" && input[j - 1] !== "\\") depth--;
+      j++;
+    }
+    if (depth === 0) {
+      const inner = input.slice(idx + needle.length, j - 1);
+      out += wrap(replaceBalancedCmd(inner, cmd, wrap));
+      i = j;
+    } else {
+      out += needle;
+      i = idx + needle.length;
+    }
+  }
+  return out;
+}
+
 function renderInline(raw: string, assetUrlMap: Record<string, string>): string {
   const mathTokens: string[] = [];
   let text = raw.replace(/\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g, (_, disp, inl) => {
@@ -54,12 +88,15 @@ function renderInline(raw: string, assetUrlMap: Record<string, string>): string 
   );
 
   for (let pass = 0; pass < 2; pass++) {
-    text = text
-      .replace(/\\textbf\{([^{}]*)\}/g, "<strong>$1</strong>")
-      .replace(/\\textit\{([^{}]*)\}/g, "<em>$1</em>")
-      .replace(/\\emph\{([^{}]*)\}/g, "<em>$1</em>")
-      .replace(/\\underline\{([^{}]*)\}/g, "<u>$1</u>")
-      .replace(/\\texttt\{([^{}]*)\}/g, '<code class="px-1 py-0.5 bg-zinc-100 rounded text-[0.9em] font-mono">$1</code>');
+    text = replaceBalancedCmd(text, "textbf", (s) => `<strong>${s}</strong>`);
+    text = replaceBalancedCmd(text, "textit", (s) => `<em>${s}</em>`);
+    text = replaceBalancedCmd(text, "emph", (s) => `<em>${s}</em>`);
+    text = replaceBalancedCmd(text, "underline", (s) => `<u>${s}</u>`);
+    text = replaceBalancedCmd(
+      text,
+      "texttt",
+      (s) => `<code class="px-1 py-0.5 bg-zinc-100 rounded text-[0.9em] font-mono">${s}</code>`
+    );
   }
 
   text = text.replace(/\u0000MATH(\d+)\u0000/g, (_, idx) => mathTokens[Number(idx)] ?? "");
@@ -155,7 +192,7 @@ function buildCoverPreviewBlock(vars: Record<string, string>): string {
     vars.supervisor ? `SUP:${vars.supervisor}` : "",
     vars.course ? `COURSE:${vars.course}` : "",
     vars.date ? `DATE:${vars.date}` : "",
-    `\\end{covercard}\n\n`,
+    `\\end{covercard}\n\n\u0000PAGEBREAK\u0000\n\n`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -168,14 +205,13 @@ function resolveIncludes(
   depth = 0
 ): string {
   if (!textFilesMap || depth > 4) return latex;
-  return latex.replace(/\\(?:include|input)\{([^}]+)\}/g, (_full, rawPath: string) => {
+  return latex.replace(/\\(include|input)\{([^}]+)\}/g, (_full, kind: string, rawPath: string) => {
     const clean = rawPath.trim();
     const candidates = [clean, `${clean}.tex`];
     const matchedKey = candidates.find((c) => c in textFilesMap);
     if (!matchedKey || visited.has(matchedKey)) return "";
     visited.add(matchedKey);
 
-    // Render Cover/FPage cleanly from Variables.tex instead of raw macro internals
     if (/^Matter\/00-Cover(\.tex)?$/i.test(matchedKey)) {
       return buildCoverPreviewBlock(extractVariablesFromMap(textFilesMap));
     }
@@ -184,37 +220,39 @@ function resolveIncludes(
     }
 
     const resolved = resolveIncludes(textFilesMap[matchedKey], textFilesMap, visited, depth + 1);
-    return `\n\n${resolved}\n\n`;
+    return kind === "include"
+      ? `\n\n\u0000PAGEBREAK\u0000\n\n${resolved}\n\n`
+      : `\n\n${resolved}\n\n`;
   });
 }
 
 function stripPreambleNoise(src: string): string {
   let out = src;
-  // Keep Vietnamese branch in \ifthenelse{\equal{\getLanguage}{portuguese}}{...}{...}
   out = out.replace(
     /\\ifthenelse\{\\equal\{\\getLanguage\}\{portuguese\}\}\{[\s\S]*?\}\{([\s\S]*?)\}/g,
     "$1"
   );
-  // Remove \lstset{...}, \makeatletter...\makeatother, \begin{titlepage}...\end{titlepage}
   out = out.replace(/\\lstset\s*\{[\s\S]*?\n\}/g, "");
   out = out.replace(/\\lstdefinestyle\{[^}]*\}\s*\{[\s\S]*?\n\}/g, "");
   out = out.replace(/\\makeatletter[\s\S]*?\\makeatother/g, "");
   out = out.replace(/\\begin\{titlepage\}[\s\S]*?\\end\{titlepage\}/g, "");
 
-  // Extract \title{...} if present for cover header
+  // Convert explicit \newpage / \clearpage into pagebreak markers
+  out = out.replace(/\\(?:newpage|clearpage|cleardoublepage)\b/g, "\n\n\u0000PAGEBREAK\u0000\n\n");
+
   const titleMatch = out.match(/\\title\{([^}]+)\}/);
   const authorMatch = out.match(/\\author\{([^}]+)\}/);
   const hasMaketitle = /\\maketitle/.test(out);
 
-  // Remove single-line preamble/layout commands
   const noiseCmds =
-    /^\\(documentclass|usepackage|pagenumbering|renewcommand|makeglossaries|loadglsentries|printglossary|printbibliography|thispagestyle|tableofcontents|listoffigures|listoftables|begin\{document\}|end\{document\}|title|subtitle|author|date|firstauthor|secondauthor|thirdauthor|fourthauthor|fifthauthor|sixthauthor|seventhauthor|supervisor|supervisormail|university|department|degree|course|maketitle|newpage|clearpage|null|newgeometry|restoregeometry|pdfbookmark|ClearShipoutPictureBG|AddToShipoutPictureBG\*?)(\[[^\]]*\])?(\{[^}]*\})*.*$/;
+    /^\\(documentclass|usepackage|pagenumbering|renewcommand|makeglossaries|loadglsentries|printglossary|printbibliography|thispagestyle|tableofcontents|listoffigures|listoftables|begin\{document\}|end\{document\}|title|subtitle|author|date|firstauthor|secondauthor|thirdauthor|fourthauthor|fifthauthor|sixthauthor|seventhauthor|supervisor|supervisormail|university|department|degree|course|maketitle|null|newgeometry|restoregeometry|pdfbookmark|ClearShipoutPictureBG|AddToShipoutPictureBG\*?)(\[[^\]]*\])?(\{[^}]*\})*.*$/;
 
   const lines = out
     .split("\n")
     .filter((line) => {
       const t = line.trim();
-      if (!t || t.startsWith("%")) return !t.startsWith("%");
+      if (t.startsWith("%")) return false;
+      if (!t) return true;
       return !noiseCmds.test(t);
     });
 
@@ -232,21 +270,24 @@ function stripPreambleNoise(src: string): string {
   return body;
 }
 
-export function renderLatexPreview(
+interface RenderedBlock {
+  html: string;
+  weight: number;
+  startsNewPage?: boolean;
+}
+
+export function renderLatexPages(
   latex: string,
   assetUrlMap: Record<string, string>,
   textFilesMap?: Record<string, string>
-): string {
+): string[] {
   const expandedIncludes = resolveIncludes(latex.normalize("NFC"), textFilesMap);
-  const cleaned = stripPreambleNoise(expandedIncludes);
+  let src = stripPreambleNoise(expandedIncludes);
 
-  const blocks: string[] = [];
-  let src = cleaned;
-
-  const placeholders: string[] = [];
-  const stash = (html: string) => {
+  const placeholders: RenderedBlock[] = [];
+  const stash = (html: string, weight: number, startsNewPage = false) => {
     const idx = placeholders.length;
-    placeholders.push(html);
+    placeholders.push({ html, weight, startsNewPage });
     return `\n\n\u0000BLOCK${idx}\u0000\n\n`;
   };
 
@@ -264,25 +305,27 @@ export function renderLatexPreview(
     const course = getVal("COURSE");
     const date = getVal("DATE");
     return stash(
-      `<div class="my-4 p-8 rounded-lg border border-zinc-200 bg-gradient-to-br from-[#5b232a] to-[#3c151a] text-white text-center space-y-3">` +
+      `<div class="my-8 p-10 rounded-lg border border-zinc-200 bg-gradient-to-br from-[#5b232a] to-[#3c151a] text-white text-center space-y-4 shadow-md">` +
         (univ ? `<div class="text-xs uppercase tracking-widest text-rose-200">${univ}${dept ? ` • ${dept}` : ""}</div>` : "") +
-        (title ? `<div class="text-xl font-bold tracking-wide pt-2">${title}</div>` : "") +
-        (sub ? `<div class="text-sm text-rose-100">${sub}</div>` : "") +
-        (auth ? `<div class="text-xs text-rose-100/90 pt-3">${auth}</div>` : "") +
-        (sup ? `<div class="text-xs text-rose-200/80">GVHD: ${sup}</div>` : "") +
-        (course || date ? `<div class="text-[11px] text-rose-200/70 pt-2">${[course, date].filter(Boolean).join(" • ")}</div>` : "") +
-      `</div>`
+        (title ? `<div class="text-2xl font-bold tracking-wide pt-3">${title}</div>` : "") +
+        (sub ? `<div class="text-base text-rose-100">${sub}</div>` : "") +
+        (auth ? `<div class="text-sm text-rose-100/90 pt-4">${auth}</div>` : "") +
+        (sup ? `<div class="text-xs text-rose-200/80">Giảng viên hướng dẫn: ${sup}</div>` : "") +
+        (course || date ? `<div class="text-xs text-rose-200/70 pt-3">${[course, date].filter(Boolean).join(" • ")}</div>` : "") +
+      `</div>`,
+      2200,
+      true
     );
   });
 
   src = src.replace(/\\\[([\s\S]*?)\\\]/g, (_, math) =>
-    stash(`<div class="my-4 overflow-x-auto text-center">${renderMath(math, true)}</div>`)
+    stash(`<div class="my-4 overflow-x-auto text-center">${renderMath(math, true)}</div>`, 220)
   );
 
   src = src.replace(
     /\\begin\{(align\*?|equation\*?)\}([\s\S]*?)\\end\{\1\}/g,
     (_, _env, math) =>
-      stash(`<div class="my-4 overflow-x-auto text-center">${renderMath(math, true)}</div>`)
+      stash(`<div class="my-4 overflow-x-auto text-center">${renderMath(math, true)}</div>`, 240)
   );
 
   src = src.replace(
@@ -298,7 +341,7 @@ export function renderLatexPreview(
       const capHtml = capMatch
         ? `<figcaption class="mt-2 text-xs text-zinc-600 italic">${renderInline(capMatch[1], assetUrlMap)}</figcaption>`
         : "";
-      return stash(`<figure class="my-5 text-center">${imgHtml}${capHtml}</figure>`);
+      return stash(`<figure class="my-5 text-center">${imgHtml}${capHtml}</figure>`, 750);
     }
   );
 
@@ -309,7 +352,7 @@ export function renderLatexPreview(
         /\\begin\{(?:tabularx|tabular|longtable)\}(?:\{[^}]*\})*\{[^}]*\}([\s\S]*?)\\end\{(?:tabularx|tabular|longtable)\}/
       );
       if (tabMatch) {
-        return stash(renderTableBlock(tabMatch[1], assetUrlMap));
+        return stash(renderTableBlock(tabMatch[1], assetUrlMap), 900);
       }
       return "";
     }
@@ -317,7 +360,7 @@ export function renderLatexPreview(
 
   src = src.replace(
     /\\begin\{(?:tabularx|tabular|longtable)\}(?:\{[^}]*\})*\{[^}]*\}([\s\S]*?)\\end\{(?:tabularx|tabular|longtable)\}/g,
-    (_, inner: string) => stash(renderTableBlock(inner, assetUrlMap))
+    (_, inner: string) => stash(renderTableBlock(inner, assetUrlMap), 900)
   );
 
   src = src.replace(
@@ -331,21 +374,34 @@ export function renderLatexPreview(
         .filter(Boolean)
         .map((item) => `<li>${renderInline(item, assetUrlMap)}</li>`)
         .join("");
-      return stash(`<${tag} class="${listClass} pl-6 my-3 space-y-1.5 text-zinc-800">${items}</${tag}>`);
+      return stash(`<${tag} class="${listClass} pl-6 my-3 space-y-1.5 text-zinc-800">${items}</${tag}>`, 350 + inner.length);
     }
   );
 
   src = src.replace(/^\\chapter\*?\{([^\n{}]+)\}$/gm, (_, title) =>
-    stash(`<h1 class="text-2xl font-bold text-zinc-900 border-b border-zinc-300 pb-2 mt-6 mb-4">${renderInline(title, assetUrlMap)}</h1>`)
+    stash(
+      `<h1 class="text-2xl font-bold text-zinc-900 border-b border-zinc-300 pb-2 mt-2 mb-4">${renderInline(title, assetUrlMap)}</h1>`,
+      260,
+      true
+    )
   );
   src = src.replace(/^\\section\*?\{([^\n{}]+)\}$/gm, (_, title) =>
-    stash(`<h2 class="text-lg font-bold text-zinc-900 mt-6 mb-2">${renderInline(title, assetUrlMap)}</h2>`)
+    stash(
+      `<h2 class="text-lg font-bold text-zinc-900 mt-5 mb-2">${renderInline(title, assetUrlMap)}</h2>`,
+      180
+    )
   );
   src = src.replace(/^\\subsection\*?\{([^\n{}]+)\}$/gm, (_, title) =>
-    stash(`<h3 class="text-base font-semibold text-zinc-800 mt-4 mb-1.5">${renderInline(title, assetUrlMap)}</h3>`)
+    stash(
+      `<h3 class="text-base font-semibold text-zinc-800 mt-4 mb-1.5">${renderInline(title, assetUrlMap)}</h3>`,
+      140
+    )
   );
   src = src.replace(/^\\subsubsection\*?\{([^\n{}]+)\}$/gm, (_, title) =>
-    stash(`<h4 class="text-sm font-semibold text-zinc-700 mt-3 mb-1">${renderInline(title, assetUrlMap)}</h4>`)
+    stash(
+      `<h4 class="text-sm font-semibold text-zinc-700 mt-3 mb-1">${renderInline(title, assetUrlMap)}</h4>`,
+      120
+    )
   );
 
   const chunks = src
@@ -353,16 +409,60 @@ export function renderLatexPreview(
     .map((c) => c.trim())
     .filter(Boolean);
 
+  const pages: string[][] = [];
+  let currentPage: string[] = [];
+  let currentWeight = 0;
+  const PAGE_BUDGET = 2800;
+
+  const flushPage = () => {
+    if (currentPage.length > 0) {
+      pages.push(currentPage);
+      currentPage = [];
+      currentWeight = 0;
+    }
+  };
+
   for (const chunk of chunks) {
-    const blockMatch = chunk.match(/^\u0000BLOCK(\d+)\u0000$/);
-    if (blockMatch) {
-      blocks.push(placeholders[Number(blockMatch[1])] ?? "");
+    if (chunk === "\u0000PAGEBREAK\u0000") {
+      flushPage();
       continue;
     }
 
-    const expanded = chunk.replace(/\u0000BLOCK(\d+)\u0000/g, (_, idx) => placeholders[Number(idx)] ?? "");
-    blocks.push(`<p class="my-2.5 leading-7 text-justify text-zinc-800">${renderInline(expanded, assetUrlMap)}</p>`);
+    const blockMatch = chunk.match(/^\u0000BLOCK(\d+)\u0000$/);
+    if (blockMatch) {
+      const b = placeholders[Number(blockMatch[1])];
+      if (!b) continue;
+      if (b.startsNewPage && currentPage.length > 0) {
+        flushPage();
+      } else if (currentWeight + b.weight > PAGE_BUDGET && currentPage.length > 0) {
+        flushPage();
+      }
+      currentPage.push(b.html);
+      currentWeight += b.weight;
+      continue;
+    }
+
+    const expanded = chunk.replace(
+      /\u0000BLOCK(\d+)\u0000/g,
+      (_, idx) => placeholders[Number(idx)]?.html ?? ""
+    );
+    const pHtml = `<p class="my-2.5 leading-7 text-justify text-zinc-800">${renderInline(expanded, assetUrlMap)}</p>`;
+    const pWeight = Math.max(120, expanded.length + 60);
+    if (currentWeight + pWeight > PAGE_BUDGET && currentPage.length > 0) {
+      flushPage();
+    }
+    currentPage.push(pHtml);
+    currentWeight += pWeight;
   }
 
-  return blocks.join("\n");
+  flushPage();
+  return pages.map((items) => items.join("\n"));
+}
+
+export function renderLatexPreview(
+  latex: string,
+  assetUrlMap: Record<string, string>,
+  textFilesMap?: Record<string, string>
+): string {
+  return renderLatexPages(latex, assetUrlMap, textFilesMap).join("\n");
 }

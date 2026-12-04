@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { renderLatexPreview } from "@/lib/preview/latex-to-html";
+import { renderLatexPages, renderLatexPreview } from "@/lib/preview/latex-to-html";
 
 describe("LaTeX-to-HTML & KaTeX previewer", () => {
   it("renders headings, bold/italic formatting, and escapes raw HTML to prevent XSS", () => {
@@ -80,5 +80,18 @@ Dòng 1 & Giá trị \\\\
     expect(html).not.toContain("\\documentclass");
     expect(html).toContain("Mở đầu");
     expect(html).toContain("Nội dung chương 1.");
+  });
+
+  it("splits chapters and \\newpage into distinct pages via renderLatexPages", () => {
+    const tex = `
+\\chapter{Chương 1}
+Nội dung 1.
+\\chapter{Chương 2}
+Nội dung 2.
+`;
+    const pages = renderLatexPages(tex, {});
+    expect(pages).toHaveLength(2);
+    expect(pages[0]).toContain("Chương 1");
+    expect(pages[1]).toContain("Chương 2");
   });
 });

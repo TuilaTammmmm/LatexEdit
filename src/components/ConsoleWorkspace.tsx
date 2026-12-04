@@ -173,6 +173,11 @@ export function ConsoleWorkspace() {
     [templates, activeTemplateId]
   );
 
+  const activeMainFile = useMemo(() => {
+    const proj = projects.find((p) => p.id === activeProjectId);
+    return proj?.mainFile ?? "main.tex";
+  }, [projects, activeProjectId]);
+
   const handleSelectProject = async (id: string) => {
     setActiveProjectId(id);
     const proj = projects.find((p) => p.id === id);
@@ -359,11 +364,12 @@ export function ConsoleWorkspace() {
         />
 
         <PreviewPane
-          path={activePath}
-          content={editorText}
-          isBinary={activeFile?.type === "binary"}
+          mainFile={activeMainFile}
+          activePath={activePath}
+          isActiveBinary={activeFile?.type === "binary"}
           assetUrlMap={assetUrlMap}
           textFilesMap={textFilesMap}
+          onJumpToFile={handleSelectFile}
         />
       </main>
 
