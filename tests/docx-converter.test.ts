@@ -184,4 +184,33 @@ describe("docx-to-latex converter", () => {
     expect(latex).toContain("\\multirow{2}{*}{Nhóm A}");
     expect(latex).toContain("\\bottomrule");
   });
+
+  it("ignores TOC lines with tab+page-number and nests Chương under PHẦN", async () => {
+    const docXml = `<?xml version="1.0" encoding="UTF-8"?>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:body>
+          <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>MỤC LỤC NỘI DUNG</w:t></w:r></w:p>
+          <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>PHẦN 1: LẬP KẾ HOẠCH\t3</w:t></w:r></w:p>
+          <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Chương 3: Yêu cầu\t10</w:t></w:r></w:p>
+          <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>PHẦN 1: GIAI ĐOẠN LẬP KẾ HOẠCH</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Nội dung phần 1.</w:t></w:r></w:p>
+          <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>PHẦN 2: GIAI ĐOẠN PHÂN TÍCH</w:t></w:r></w:p>
+          <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Chương 3: Đặc tả yêu cầu</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Nội dung chương 3.</w:t></w:r></w:p>
+        </w:body>
+      </w:document>`;
+
+    const buffer = await makeDocxBuffer(docXml);
+    const parsed = await parseDocx(buffer);
+
+    expect(parsed.sections.map((s) => s.title)).toEqual([
+      "MỤC LỤC NỘI DUNG",
+      "PHẦN 1: GIAI ĐOẠN LẬP KẾ HOẠCH",
+      "PHẦN 2: GIAI ĐOẠN PHÂN TÍCH",
+    ]);
+
+    const part2Latex = emitSectionLatex(parsed.sections[2]);
+    expect(part2Latex).toContain("\\chapter{PHẦN 2: GIAI ĐOẠN PHÂN TÍCH}");
+    expect(part2Latex).toContain("\\section{Chương 3: Đặc tả yêu cầu}");
+  });
 });

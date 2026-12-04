@@ -105,6 +105,62 @@ function renderTableBlock(body: string, assetUrlMap: Record<string, string>): st
   return `<div class="overflow-x-auto my-5"><table class="w-full border-collapse text-sm">${htmlRows.join("")}</table></div>`;
 }
 
+function extractVariablesFromMap(textFilesMap?: Record<string, string>): Record<string, string> {
+  const varsText = textFilesMap?.["Variables/Variables.tex"] ?? "";
+  const result: Record<string, string> = {};
+  const keys = [
+    "title",
+    "subtitle",
+    "university",
+    "department",
+    "degree",
+    "course",
+    "date",
+    "supervisor",
+    "firstauthor",
+    "secondauthor",
+    "thirdauthor",
+    "fourthauthor",
+    "fifthauthor",
+    "sixthauthor",
+    "seventhauthor",
+  ];
+  for (const key of keys) {
+    const m = varsText.match(new RegExp(`\\\\${key}\\{([^}]*)\\}`));
+    if (m && m[1].trim()) result[key] = m[1].trim();
+  }
+  return result;
+}
+
+function buildCoverPreviewBlock(vars: Record<string, string>): string {
+  const authors = [
+    vars.firstauthor,
+    vars.secondauthor,
+    vars.thirdauthor,
+    vars.fourthauthor,
+    vars.fifthauthor,
+    vars.sixthauthor,
+    vars.seventhauthor,
+  ].filter(Boolean);
+
+  if (!vars.title && authors.length === 0) return "";
+
+  return [
+    `\n\n\\begin{covercard}`,
+    vars.university ? `UNIV:${vars.university}` : "",
+    vars.department ? `DEPT:${vars.department}` : "",
+    vars.title ? `TITLE:${vars.title}` : "",
+    vars.subtitle ? `SUB:${vars.subtitle}` : "",
+    authors.length > 0 ? `AUTH:${authors.join(" • ")}` : "",
+    vars.supervisor ? `SUP:${vars.supervisor}` : "",
+    vars.course ? `COURSE:${vars.course}` : "",
+    vars.date ? `DATE:${vars.date}` : "",
+    `\\end{covercard}\n\n`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 function resolveIncludes(
   latex: string,
   textFilesMap?: Record<string, string>,
@@ -112,12 +168,21 @@ function resolveIncludes(
   depth = 0
 ): string {
   if (!textFilesMap || depth > 4) return latex;
-  return latex.replace(/\\(?:include|input)\{([^}]+)\}/g, (full, rawPath: string) => {
+  return latex.replace(/\\(?:include|input)\{([^}]+)\}/g, (_full, rawPath: string) => {
     const clean = rawPath.trim();
     const candidates = [clean, `${clean}.tex`];
     const matchedKey = candidates.find((c) => c in textFilesMap);
     if (!matchedKey || visited.has(matchedKey)) return "";
     visited.add(matchedKey);
+
+    // Render Cover/FPage cleanly from Variables.tex instead of raw macro internals
+    if (/^Matter\/00-Cover(\.tex)?$/i.test(matchedKey)) {
+      return buildCoverPreviewBlock(extractVariablesFromMap(textFilesMap));
+    }
+    if (/^Matter\/(01-FPage|02-Declaration|08-BPage)(\.tex)?$/i.test(matchedKey)) {
+      return "";
+    }
+
     const resolved = resolveIncludes(textFilesMap[matchedKey], textFilesMap, visited, depth + 1);
     return `\n\n${resolved}\n\n`;
   });
@@ -125,10 +190,16 @@ function resolveIncludes(
 
 function stripPreambleNoise(src: string): string {
   let out = src;
+  // Keep Vietnamese branch in \ifthenelse{\equal{\getLanguage}{portuguese}}{...}{...}
+  out = out.replace(
+    /\\ifthenelse\{\\equal\{\\getLanguage\}\{portuguese\}\}\{[\s\S]*?\}\{([\s\S]*?)\}/g,
+    "$1"
+  );
   // Remove \lstset{...}, \makeatletter...\makeatother, \begin{titlepage}...\end{titlepage}
   out = out.replace(/\\lstset\s*\{[\s\S]*?\n\}/g, "");
   out = out.replace(/\\lstdefinestyle\{[^}]*\}\s*\{[\s\S]*?\n\}/g, "");
   out = out.replace(/\\makeatletter[\s\S]*?\\makeatother/g, "");
+  out = out.replace(/\\begin\{titlepage\}[\s\S]*?\\end\{titlepage\}/g, "");
 
   // Extract \title{...} if present for cover header
   const titleMatch = out.match(/\\title\{([^}]+)\}/);
@@ -178,6 +249,31 @@ export function renderLatexPreview(
     placeholders.push(html);
     return `\n\n\u0000BLOCK${idx}\u0000\n\n`;
   };
+
+  src = src.replace(/\\begin\{covercard\}([\s\S]*?)\\end\{covercard\}/g, (_, inner: string) => {
+    const getVal = (prefix: string) => {
+      const m = inner.match(new RegExp(`^${prefix}:(.*)$`, "m"));
+      return m ? escapeHtml(m[1].trim()) : "";
+    };
+    const univ = getVal("UNIV");
+    const dept = getVal("DEPT");
+    const title = getVal("TITLE");
+    const sub = getVal("SUB");
+    const auth = getVal("AUTH");
+    const sup = getVal("SUP");
+    const course = getVal("COURSE");
+    const date = getVal("DATE");
+    return stash(
+      `<div class="my-4 p-8 rounded-lg border border-zinc-200 bg-gradient-to-br from-[#5b232a] to-[#3c151a] text-white text-center space-y-3">` +
+        (univ ? `<div class="text-xs uppercase tracking-widest text-rose-200">${univ}${dept ? ` • ${dept}` : ""}</div>` : "") +
+        (title ? `<div class="text-xl font-bold tracking-wide pt-2">${title}</div>` : "") +
+        (sub ? `<div class="text-sm text-rose-100">${sub}</div>` : "") +
+        (auth ? `<div class="text-xs text-rose-100/90 pt-3">${auth}</div>` : "") +
+        (sup ? `<div class="text-xs text-rose-200/80">GVHD: ${sup}</div>` : "") +
+        (course || date ? `<div class="text-[11px] text-rose-200/70 pt-2">${[course, date].filter(Boolean).join(" • ")}</div>` : "") +
+      `</div>`
+    );
+  });
 
   src = src.replace(/\\\[([\s\S]*?)\\\]/g, (_, math) =>
     stash(`<div class="my-4 overflow-x-auto text-center">${renderMath(math, true)}</div>`)

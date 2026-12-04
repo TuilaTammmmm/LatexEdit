@@ -117,6 +117,16 @@ function detectHeadingLevel(p: Element, plainText: string): number {
     return 0;
   }
 
+  if (/^(PHẦN|PART)\s+\d+/i.test(trimmed)) return 1;
+  if (/^(CHƯƠNG|CHAPTER)\s+\d+/i.test(trimmed)) return 1;
+  if (
+    /^(LỜI CẢM ƠN|TÓM TẮT.*|LỜI MỞ ĐẦU.*|MỞ ĐẦU|KẾT LUẬN.*|TÀI LIỆU THAM KHẢO|PHỤ LỤC|DANH MỤC TỪ VIẾT TẮT|DANH SÁCH BẢNG BIỂU|DANH SÁCH HÌNH VẼ|MỤC LỤC NỘI DUNG|MỤC LỤC)$/i.test(
+      trimmed
+    )
+  ) {
+    return 1;
+  }
+
   const pPr = findChild(p, "pPr");
   if (pPr) {
     const pStyle = findChild(pPr, "pStyle");
@@ -126,14 +136,6 @@ function detectHeadingLevel(p: Element, plainText: string): number {
     if (/^Title$/i.test(val)) return 1;
   }
 
-  if (/^(CHƯƠNG|CHAPTER|PHẦN)\s+\d+/i.test(trimmed)) return 1;
-  if (
-    /^(LỜI CẢM ƠN|TÓM TẮT|LỜI MỞ ĐẦU.*|MỞ ĐẦU|KẾT LUẬN.*|TÀI LIỆU THAM KHẢO|PHỤ LỤC|DANH MỤC TỪ VIẾT TẮT|DANH SÁCH BẢNG BIỂU|DANH SÁCH HÌNH VẼ|MỤC LỤC NỘI DUNG)$/i.test(
-      trimmed
-    )
-  ) {
-    return 1;
-  }
   if (/^Mục\s+\d+\.\d+/i.test(trimmed) && trimmed.length < 120) return 2;
   if (/^\d+\.\d+\.\d+\.?\s+\S+/.test(trimmed) && trimmed.length < 120) return 3;
   if (/^\d+\.\d+\.?\s+\S+/.test(trimmed) && trimmed.length < 120) return 2;
@@ -431,6 +433,30 @@ export async function parseDocx(buffer: ArrayBuffer): Promise<ParsedDocx> {
 
   if (currentSection.blocks.length > 0 || sections.length === 0) {
     sections.push(currentSection);
+  }
+
+  // If the document is organized into top-level PHẦN (Parts) containing Chương (Chapters),
+  // demote Chương sections into level-2 headings inside their parent PHẦN so chapters match the 5-part structure.
+  const hasParts = sections.some((s) => /^(PHẦN|PART)\s+\d+/i.test(s.title.trim()));
+  if (hasParts) {
+    const merged: DocxSection[] = [];
+    for (const sec of sections) {
+      const isChapterUnderPart =
+        /^(CHƯƠNG|CHAPTER)\s+\d+/i.test(sec.title.trim()) &&
+        merged.length > 0 &&
+        /^(PHẦN|PART)\s+\d+/i.test(merged[merged.length - 1].title.trim());
+
+      if (isChapterUnderPart) {
+        const parent = merged[merged.length - 1];
+        const demotedBlocks = sec.blocks.map((b) =>
+          b.type === "heading" ? { ...b, level: Math.min(4, b.level + 1) } : b
+        );
+        parent.blocks.push(...demotedBlocks);
+      } else {
+        merged.push(sec);
+      }
+    }
+    return { sections: merged, media, warnings };
   }
 
   return { sections, media, warnings };
