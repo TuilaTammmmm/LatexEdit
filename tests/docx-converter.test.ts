@@ -63,7 +63,7 @@ describe("docx-to-latex converter", () => {
         </m:rad>
       </m:oMath>`;
     const doc = new XmlDomParser().parseFromString(xml, "text/xml");
-    const latex = ommlToLatex(doc.documentElement);
+    const latex = ommlToLatex(doc.documentElement as unknown as Element);
     expect(latex).toBe("\\frac{a}{b}+x^{2}+y_{i}+\\sqrt{z}");
   });
 

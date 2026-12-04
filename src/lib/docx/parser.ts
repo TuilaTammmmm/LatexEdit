@@ -56,7 +56,7 @@ function parseXml(xml: string): Document {
   if (typeof globalThis.DOMParser !== "undefined") {
     return new globalThis.DOMParser().parseFromString(xml, "text/xml");
   }
-  return new XmlDomParser().parseFromString(xml, "text/xml");
+  return new XmlDomParser().parseFromString(xml, "text/xml") as unknown as Document;
 }
 
 function localName(node: Node): string {
