@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useState } from "react";
 import {
   createProject,
   deleteFileOrFolder,
@@ -14,19 +14,27 @@ import {
   renameFileOrFolder,
   upsertFile,
 } from "@/lib/fs";
-import { getBuiltinLatexTemplate } from "@/lib/presets/latex-template";
 import type {
   ProjectRecord,
   TemplateRecord,
   VirtualFileInput,
   VirtualFileRecord,
 } from "@/lib/types";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { TopBar } from "./TopBar";
 import { FileTree } from "./FileTree";
 import { CodeEditor } from "./CodeEditor";
 import { PreviewPane } from "./PreviewPane";
 import { ImportDocxModal } from "./ImportDocxModal";
 import { TemplateModal } from "./TemplateModal";
+import { DialogModal } from "./DialogModal";
+
+type DialogState =
+  | { kind: "none" }
+  | { kind: "newProject" }
+  | { kind: "deleteProject"; projectId: string; projectName: string }
+  | { kind: "newFile" }
+  | { kind: "deleteFile"; path: string };
 
 export function ConsoleWorkspace() {
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
@@ -36,73 +44,91 @@ export function ConsoleWorkspace() {
   const [editorText, setEditorText] = useState<string>("");
   const [templates, setTemplates] = useState<TemplateRecord[]>([]);
   const [activeTemplateId, setActiveTemplateId] = useState<string | undefined>(
-    "builtin-latex-template"
+    undefined
   );
   const [saveStatus, setSaveStatus] = useState<"saved" | "saving">("saved");
   const [importOpen, setImportOpen] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(false);
+  const [dialog, setDialog] = useState<DialogState>({ kind: "none" });
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const loadFilesForProject = useCallback(async (projectId: string, preferredPath?: string) => {
-    const list = await listProjectFiles(projectId);
-    setFiles(list);
-    const target =
-      (preferredPath && list.find((f) => f.path === preferredPath)) ||
-      list.find((f) => f.path.endsWith(".tex")) ||
-      list[0];
-    if (target) {
-      setActivePath(target.path);
-      setEditorText(
-        target.type === "text" && typeof target.content === "string"
-          ? target.content
-          : ""
-      );
-    } else {
-      setActivePath(null);
-      setEditorText("");
-    }
-  }, []);
+  const loadFilesForProject = useCallback(
+    async (projectId: string, preferredPath?: string) => {
+      const list = await listProjectFiles(projectId);
+      setFiles(list);
+      const target =
+        (preferredPath && list.find((f) => f.path === preferredPath)) ||
+        list.find((f) => f.path.startsWith("Chapters/") && f.path.endsWith(".tex")) ||
+        list.find((f) => f.path.endsWith(".tex")) ||
+        list[0];
+      if (target) {
+        setActivePath(target.path);
+        setEditorText(
+          target.type === "text" && typeof target.content === "string"
+            ? target.content
+            : ""
+        );
+      } else {
+        setActivePath(null);
+        setEditorText("");
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const builtin = getBuiltinLatexTemplate();
       const customTpls = await listTemplates();
       if (!cancelled) {
-        setTemplates([builtin, ...customTpls]);
+        setTemplates(customTpls);
       }
 
       let projs = await listProjects();
       if (projs.length === 0) {
-        const initialFiles: VirtualFileInput[] = builtin.files.map((f) => ({
-          path: f.path,
-          type: f.type,
-          content:
-            f.type === "text"
-              ? (f.content as string)
-              : new Blob([new Uint8Array(f.content as Uint8Array).buffer]),
-        }));
-        initialFiles.push({
-          path: "Chapters/01-Chuong1.tex",
-          type: "text",
-          content:
-            "\\chapter{Giới thiệu}\n\nNhấn nút \\textbf{Nhập Word (.docx)} ở thanh trên để tự động tách tài liệu Word vào bộ file LaTeX này.\n",
-        });
-        await createProject(
-          "Dự án mẫu (Latex_Template)",
-          initialFiles,
-          builtin.mainFile,
-          builtin.id
-        );
+        const initialFiles: VirtualFileInput[] = [
+          {
+            path: "main.tex",
+            type: "text",
+            content: [
+              "\\documentclass[12pt,a4paper]{report}",
+              "\\usepackage[utf8]{vietnam}",
+              "\\usepackage{amsmath,amssymb,graphicx,booktabs,tabularx,float,hyperref}",
+              "",
+              "\\title{Báo cáo mới}",
+              "\\author{Tác giả}",
+              "",
+              "\\begin{document}",
+              "\\maketitle",
+              "\\tableofcontents",
+              "",
+              "\\include{Chapters/01-GioiThieu}",
+              "",
+              "\\end{document}",
+              "",
+            ].join("\n"),
+          },
+          {
+            path: "Chapters/01-GioiThieu.tex",
+            type: "text",
+            content: [
+              "\\chapter{Giới thiệu}",
+              "",
+              "Nhấn nút \\textbf{Nhập Word (.docx)} ở thanh trên để tự động tách tài liệu Word thành từng chương và hình ảnh.",
+              "",
+            ].join("\n"),
+          },
+        ];
+        await createProject("Tài liệu mới", initialFiles, "main.tex");
         projs = await listProjects();
       }
 
       if (!cancelled && projs.length > 0) {
         setProjects(projs);
         setActiveProjectId(projs[0].id);
-        setActiveTemplateId(projs[0].templateId ?? builtin.id);
-        await loadFilesForProject(projs[0].id, projs[0].mainFile);
+        setActiveTemplateId(projs[0].templateId);
+        await loadFilesForProject(projs[0].id);
       }
     })();
 
@@ -111,12 +137,21 @@ export function ConsoleWorkspace() {
     };
   }, [loadFilesForProject]);
 
-  // Build Object URLs for binary assets (Figures/*)
   const assetUrlMap = useMemo(() => {
     const map: Record<string, string> = {};
     for (const f of files) {
       if (f.type === "binary" && f.content instanceof Blob) {
         map[f.path] = URL.createObjectURL(f.content);
+      }
+    }
+    return map;
+  }, [files]);
+
+  const textFilesMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const f of files) {
+      if (f.type === "text" && typeof f.content === "string") {
+        map[f.path] = f.content;
       }
     }
     return map;
@@ -143,43 +178,7 @@ export function ConsoleWorkspace() {
     const proj = projects.find((p) => p.id === id);
     if (proj) {
       setActiveTemplateId(proj.templateId);
-      await loadFilesForProject(id, proj.mainFile);
-    }
-  };
-
-  const handleNewProject = async () => {
-    const name = window.prompt("Tên dự án mới:", "Báo cáo mới");
-    if (!name || !name.trim()) return;
-    const id = await createProject(
-      name.trim(),
-      [
-        {
-          path: "main.tex",
-          type: "text",
-          content:
-            "\\documentclass[12pt,a4paper]{report}\n\\usepackage[utf8]{vietnam}\n\\begin{document}\n\\chapter{Mở đầu}\nNội dung mới.\n\\end{document}\n",
-        },
-      ],
-      "main.tex"
-    );
-    const projs = await listProjects();
-    setProjects(projs);
-    setActiveProjectId(id);
-    await loadFilesForProject(id, "main.tex");
-  };
-
-  const handleDeleteProject = async (id: string) => {
-    if (!window.confirm("Xóa dự án này khỏi trình duyệt?")) return;
-    await deleteProject(id);
-    const projs = await listProjects();
-    setProjects(projs);
-    if (projs.length > 0) {
-      setActiveProjectId(projs[0].id);
-      await loadFilesForProject(projs[0].id, projs[0].mainFile);
-    } else {
-      setActiveProjectId(null);
-      setFiles([]);
-      setActivePath(null);
+      await loadFilesForProject(id);
     }
   };
 
@@ -211,12 +210,6 @@ export function ConsoleWorkspace() {
     }, 350);
   };
 
-  const handleCreateFile = async (path: string) => {
-    if (!activeProjectId) return;
-    await upsertFile(activeProjectId, path, "% Tệp mới\n", "text");
-    await loadFilesForProject(activeProjectId, path);
-  };
-
   const handleUploadImages = async (fileList: FileList) => {
     if (!activeProjectId) return;
     for (const file of Array.from(fileList)) {
@@ -232,12 +225,6 @@ export function ConsoleWorkspace() {
       activeProjectId,
       activePath === oldPath ? newPath : activePath ?? undefined
     );
-  };
-
-  const handleDelete = async (path: string) => {
-    if (!activeProjectId) return;
-    await deleteFileOrFolder(activeProjectId, path);
-    await loadFilesForProject(activeProjectId);
   };
 
   const handleExportZip = async () => {
@@ -268,35 +255,86 @@ export function ConsoleWorkspace() {
     setProjects(projs);
     setActiveProjectId(id);
     setActiveTemplateId(payload.templateId);
-    await loadFilesForProject(id, payload.mainFile);
+    // Open the first generated chapter so the user immediately sees the split sections
+    const firstChapter = payload.files.find(
+      (f) => f.path.startsWith("Chapters/") && f.path.endsWith(".tex")
+    );
+    await loadFilesForProject(id, firstChapter?.path ?? payload.mainFile);
   };
 
   const handleImportTemplateZip = async (name: string, buffer: ArrayBuffer) => {
     const tpl = await importTemplateZip(name, buffer);
     const customTpls = await listTemplates();
-    setTemplates([getBuiltinLatexTemplate(), ...customTpls]);
+    setTemplates(customTpls);
     setActiveTemplateId(tpl.id);
   };
 
   const handleDeleteTemplate = async (id: string) => {
     await deleteTemplate(id);
     const customTpls = await listTemplates();
-    setTemplates([getBuiltinLatexTemplate(), ...customTpls]);
+    setTemplates(customTpls);
     if (activeTemplateId === id) {
-      setActiveTemplateId("builtin-latex-template");
+      setActiveTemplateId(undefined);
     }
   };
 
+  const handleDialogConfirm = async (value: string) => {
+    if (dialog.kind === "newProject") {
+      const id = await createProject(
+        value,
+        [
+          {
+            path: "main.tex",
+            type: "text",
+            content:
+              "\\documentclass[12pt,a4paper]{report}\n\\usepackage[utf8]{vietnam}\n\\begin{document}\n\\chapter{Mở đầu}\nNội dung mới.\n\\end{document}\n",
+          },
+        ],
+        "main.tex"
+      );
+      const projs = await listProjects();
+      setProjects(projs);
+      setActiveProjectId(id);
+      await loadFilesForProject(id, "main.tex");
+    } else if (dialog.kind === "deleteProject") {
+      await deleteProject(dialog.projectId);
+      const projs = await listProjects();
+      setProjects(projs);
+      if (projs.length > 0) {
+        setActiveProjectId(projs[0].id);
+        await loadFilesForProject(projs[0].id);
+      } else {
+        setActiveProjectId(null);
+        setFiles([]);
+        setActivePath(null);
+      }
+    } else if (dialog.kind === "newFile" && activeProjectId) {
+      await upsertFile(activeProjectId, value, "% Tệp mới\n", "text");
+      await loadFilesForProject(activeProjectId, value);
+    } else if (dialog.kind === "deleteFile" && activeProjectId) {
+      await deleteFileOrFolder(activeProjectId, dialog.path);
+      await loadFilesForProject(activeProjectId);
+    }
+    setDialog({ kind: "none" });
+  };
+
   return (
-    <div className="h-screen w-screen flex flex-col bg-zinc-950 overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-[#0b0d12] overflow-hidden">
       <TopBar
         projects={projects}
         activeProjectId={activeProjectId}
         activeTemplate={activeTemplate}
         saveStatus={saveStatus}
         onSelectProject={handleSelectProject}
-        onNewProject={handleNewProject}
-        onDeleteProject={handleDeleteProject}
+        onNewProject={() => setDialog({ kind: "newProject" })}
+        onDeleteProject={(id) => {
+          const proj = projects.find((p) => p.id === id);
+          setDialog({
+            kind: "deleteProject",
+            projectId: id,
+            projectName: proj?.name ?? "dự án này",
+          });
+        }}
         onOpenImportDocx={() => setImportOpen(true)}
         onOpenTemplates={() => setTemplateOpen(true)}
         onExportZip={handleExportZip}
@@ -307,10 +345,10 @@ export function ConsoleWorkspace() {
           files={files}
           activePath={activePath}
           onSelectFile={handleSelectFile}
-          onCreateFile={handleCreateFile}
+          onRequestNewFile={() => setDialog({ kind: "newFile" })}
           onUploadImages={handleUploadImages}
           onRename={handleRename}
-          onDelete={handleDelete}
+          onRequestDelete={(path) => setDialog({ kind: "deleteFile", path })}
         />
 
         <CodeEditor
@@ -325,10 +363,12 @@ export function ConsoleWorkspace() {
           content={editorText}
           isBinary={activeFile?.type === "binary"}
           assetUrlMap={assetUrlMap}
+          textFilesMap={textFilesMap}
         />
       </main>
 
       <ImportDocxModal
+        key={importOpen ? `import-${activeTemplate?.id ?? "none"}` : "import-closed"}
         open={importOpen}
         templates={templates}
         activeTemplate={activeTemplate}
@@ -344,6 +384,50 @@ export function ConsoleWorkspace() {
         onSelectTemplate={(id) => setActiveTemplateId(id)}
         onImportZip={handleImportTemplateZip}
         onDeleteTemplate={handleDeleteTemplate}
+      />
+
+      <DialogModal
+        key={dialog.kind}
+        open={dialog.kind !== "none"}
+        mode={
+          dialog.kind === "newProject" || dialog.kind === "newFile"
+            ? "prompt"
+            : "confirm"
+        }
+        title={
+          dialog.kind === "newProject"
+            ? "Tạo dự án mới"
+            : dialog.kind === "newFile"
+              ? "Tạo tệp LaTeX mới"
+              : dialog.kind === "deleteProject"
+                ? "Xóa dự án"
+                : "Xóa tệp / thư mục"
+        }
+        description={
+          dialog.kind === "deleteProject"
+            ? `Bạn có chắc muốn xóa "${dialog.projectName}" khỏi trình duyệt?`
+            : dialog.kind === "deleteFile"
+              ? `Bạn có chắc muốn xóa "${dialog.path}"?`
+              : undefined
+        }
+        defaultValue={
+          dialog.kind === "newProject"
+            ? "Báo cáo mới"
+            : dialog.kind === "newFile"
+              ? "Chapters/02-NoiDung.tex"
+              : ""
+        }
+        placeholder={
+          dialog.kind === "newFile" ? "Chapters/02-NoiDung.tex" : "Tên dự án"
+        }
+        confirmLabel={
+          dialog.kind === "deleteProject" || dialog.kind === "deleteFile"
+            ? "Xóa"
+            : "Tạo"
+        }
+        danger={dialog.kind === "deleteProject" || dialog.kind === "deleteFile"}
+        onCancel={() => setDialog({ kind: "none" })}
+        onConfirm={handleDialogConfirm}
       />
     </div>
   );

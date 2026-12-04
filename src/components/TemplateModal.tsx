@@ -78,6 +78,12 @@ export function TemplateModal({
               </div>
             </div>
 
+            {templates.length === 0 && (
+              <div className="p-3 rounded-lg border border-dashed border-zinc-800 text-xs text-zinc-500 text-center">
+                Chưa có mẫu riêng nào được nạp. Bạn có thể upload file .zip mẫu LaTeX bên dưới nếu muốn.
+              </div>
+            )}
+
             {templates.map((tpl) => (
               <div
                 key={tpl.id}

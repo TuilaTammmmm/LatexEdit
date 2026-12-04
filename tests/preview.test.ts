@@ -63,4 +63,22 @@ Dòng 1 & Giá trị \\\\
     expect(html).toContain("Cột 1");
     expect(html).toContain("Giá trị");
   });
+
+  it("resolves \\include directives and strips preamble noise when previewing main.tex", () => {
+    const mainTex = `
+\\documentclass[12pt,a4paper]{report}
+\\usepackage[utf8]{vietnam}
+\\begin{document}
+\\include{Chapters/01-Intro}
+\\end{document}
+`;
+    const html = renderLatexPreview(
+      mainTex,
+      {},
+      { "Chapters/01-Intro.tex": "\\chapter{Mở đầu}\n\nNội dung chương 1." }
+    );
+    expect(html).not.toContain("\\documentclass");
+    expect(html).toContain("Mở đầu");
+    expect(html).toContain("Nội dung chương 1.");
+  });
 });

@@ -121,10 +121,12 @@ function detectHeadingLevel(p: Element, plainText: string): number {
   }
 
   const trimmed = plainText.trim();
-  if (/^(CHƯƠNG|CHAPTER)\s+\d+/i.test(trimmed)) return 1;
-  if (/^(LỜI CẢM ƠN|TÓM TẮT|MỞ ĐẦU|KẾT LUẬN|TÀI LIỆU THAM KHẢO|PHỤ LỤC)$/i.test(trimmed)) {
+  if (/^(CHƯƠNG|CHAPTER|PHẦN)\s+\d+/i.test(trimmed)) return 1;
+  if (/^(LỜI CẢM ƠN|TÓM TẮT|MỞ ĐẦU|LỜI MỞ ĐẦU|KẾT LUẬN|TÀI LIỆU THAM KHẢO|PHỤ LỤC)$/i.test(trimmed)) {
     return 1;
   }
+  if (/^\d+\.\d+\.\d+\s+\S+/.test(trimmed) && trimmed.length < 120) return 3;
+  if (/^\d+\.\d+\s+\S+/.test(trimmed) && trimmed.length < 120) return 2;
   return 0;
 }
 
