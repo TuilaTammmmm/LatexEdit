@@ -7,6 +7,7 @@ import {
   deleteProject,
   deleteTemplate,
   exportProjectZip,
+  importProjectZip,
   importTemplateZip,
   listProjectFiles,
   listProjects,
@@ -28,12 +29,12 @@ import { PreviewPane } from "./PreviewPane";
 import { ImportDocxModal } from "./ImportDocxModal";
 import { TemplateModal } from "./TemplateModal";
 import { DialogModal } from "./DialogModal";
+import { UploadModal } from "./UploadModal";
+import { NewProjectModal } from "./NewProjectModal";
 
 type DialogState =
   | { kind: "none" }
-  | { kind: "newProject" }
   | { kind: "deleteProject"; projectId: string; projectName: string }
-  | { kind: "newFile" }
   | { kind: "deleteFile"; path: string };
 
 export function ConsoleWorkspace() {
@@ -49,6 +50,11 @@ export function ConsoleWorkspace() {
   const [saveStatus, setSaveStatus] = useState<"saved" | "saving">("saved");
   const [importOpen, setImportOpen] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(false);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [uploadState, setUploadState] = useState<{
+    open: boolean;
+    mode: "upload" | "folder" | "create";
+  }>({ open: false, mode: "upload" });
   const [dialog, setDialog] = useState<DialogState>({ kind: "none" });
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -215,12 +221,15 @@ export function ConsoleWorkspace() {
     }, 350);
   };
 
-  const handleUploadImages = async (fileList: FileList) => {
+  const handleUploadFiles = async (
+    items: Array<{ path: string; file: File; type: "text" | "binary" }>
+  ) => {
     if (!activeProjectId) return;
-    for (const file of Array.from(fileList)) {
-      await upsertFile(activeProjectId, `Figures/${file.name}`, file, "binary");
+    for (const item of items) {
+      const content = item.type === "text" ? await item.file.text() : item.file;
+      await upsertFile(activeProjectId, item.path, content, item.type);
     }
-    await loadFilesForProject(activeProjectId, activePath ?? undefined);
+    await loadFilesForProject(activeProjectId, items[0]?.path ?? activePath ?? undefined);
   };
 
   const handleRename = async (oldPath: string, newPath: string) => {
@@ -283,25 +292,8 @@ export function ConsoleWorkspace() {
     }
   };
 
-  const handleDialogConfirm = async (value: string) => {
-    if (dialog.kind === "newProject") {
-      const id = await createProject(
-        value,
-        [
-          {
-            path: "main.tex",
-            type: "text",
-            content:
-              "\\documentclass[12pt,a4paper]{report}\n\\usepackage[utf8]{vietnam}\n\\begin{document}\n\\chapter{Mở đầu}\nNội dung mới.\n\\end{document}\n",
-          },
-        ],
-        "main.tex"
-      );
-      const projs = await listProjects();
-      setProjects(projs);
-      setActiveProjectId(id);
-      await loadFilesForProject(id, "main.tex");
-    } else if (dialog.kind === "deleteProject") {
+  const handleDialogConfirm = async () => {
+    if (dialog.kind === "deleteProject") {
       await deleteProject(dialog.projectId);
       const projs = await listProjects();
       setProjects(projs);
@@ -313,9 +305,6 @@ export function ConsoleWorkspace() {
         setFiles([]);
         setActivePath(null);
       }
-    } else if (dialog.kind === "newFile" && activeProjectId) {
-      await upsertFile(activeProjectId, value, "% Tệp mới\n", "text");
-      await loadFilesForProject(activeProjectId, value);
     } else if (dialog.kind === "deleteFile" && activeProjectId) {
       await deleteFileOrFolder(activeProjectId, dialog.path);
       await loadFilesForProject(activeProjectId);
@@ -331,7 +320,7 @@ export function ConsoleWorkspace() {
         activeTemplate={activeTemplate}
         saveStatus={saveStatus}
         onSelectProject={handleSelectProject}
-        onNewProject={() => setDialog({ kind: "newProject" })}
+        onNewProject={() => setNewProjectOpen(true)}
         onDeleteProject={(id) => {
           const proj = projects.find((p) => p.id === id);
           setDialog({
@@ -350,8 +339,7 @@ export function ConsoleWorkspace() {
           files={files}
           activePath={activePath}
           onSelectFile={handleSelectFile}
-          onRequestNewFile={() => setDialog({ kind: "newFile" })}
-          onUploadImages={handleUploadImages}
+          onOpenUploadModal={(mode) => setUploadState({ open: true, mode })}
           onRename={handleRename}
           onRequestDelete={(path) => setDialog({ kind: "deleteFile", path })}
         />
@@ -392,23 +380,63 @@ export function ConsoleWorkspace() {
         onDeleteTemplate={handleDeleteTemplate}
       />
 
+      <UploadModal
+        key={uploadState.open ? `up-${uploadState.mode}` : "up-closed"}
+        open={uploadState.open}
+        existingPaths={files.map((f) => f.path)}
+        initialMode={uploadState.mode}
+        onClose={() => setUploadState((s) => ({ ...s, open: false }))}
+        onCreateEmptyFile={async (path) => {
+          if (!activeProjectId) return;
+          await upsertFile(activeProjectId, path, "% Tệp mới\n", "text");
+          await loadFilesForProject(activeProjectId, path);
+        }}
+        onUploadFiles={handleUploadFiles}
+      />
+
+      <NewProjectModal
+        key={newProjectOpen ? "new-proj-open" : "new-proj-closed"}
+        open={newProjectOpen}
+        onClose={() => setNewProjectOpen(false)}
+        onCreateBlank={async (name) => {
+          const id = await createProject(
+            name,
+            [
+              {
+                path: "main.tex",
+                type: "text",
+                content:
+                  "\\documentclass[12pt,a4paper]{report}\n\\usepackage[utf8]{vietnam}\n\\begin{document}\n\\chapter{Mở đầu}\nNội dung mới.\n\\end{document}\n",
+              },
+            ],
+            "main.tex"
+          );
+          const projs = await listProjects();
+          setProjects(projs);
+          setActiveProjectId(id);
+          await loadFilesForProject(id, "main.tex");
+        }}
+        onCreateFromZip={async (name, buffer) => {
+          const id = await importProjectZip(name, buffer);
+          const projs = await listProjects();
+          setProjects(projs);
+          setActiveProjectId(id);
+          await loadFilesForProject(id);
+        }}
+        onCreateFromFolder={async (name, projFiles, mainFile) => {
+          const id = await createProject(name, projFiles, mainFile);
+          const projs = await listProjects();
+          setProjects(projs);
+          setActiveProjectId(id);
+          await loadFilesForProject(id);
+        }}
+      />
+
       <DialogModal
         key={dialog.kind}
         open={dialog.kind !== "none"}
-        mode={
-          dialog.kind === "newProject" || dialog.kind === "newFile"
-            ? "prompt"
-            : "confirm"
-        }
-        title={
-          dialog.kind === "newProject"
-            ? "Tạo dự án mới"
-            : dialog.kind === "newFile"
-              ? "Tạo tệp LaTeX mới"
-              : dialog.kind === "deleteProject"
-                ? "Xóa dự án"
-                : "Xóa tệp / thư mục"
-        }
+        mode="confirm"
+        title={dialog.kind === "deleteProject" ? "Xóa dự án" : "Xóa tệp / thư mục"}
         description={
           dialog.kind === "deleteProject"
             ? `Bạn có chắc muốn xóa "${dialog.projectName}" khỏi trình duyệt?`
@@ -416,22 +444,8 @@ export function ConsoleWorkspace() {
               ? `Bạn có chắc muốn xóa "${dialog.path}"?`
               : undefined
         }
-        defaultValue={
-          dialog.kind === "newProject"
-            ? "Báo cáo mới"
-            : dialog.kind === "newFile"
-              ? "Chapters/02-NoiDung.tex"
-              : ""
-        }
-        placeholder={
-          dialog.kind === "newFile" ? "Chapters/02-NoiDung.tex" : "Tên dự án"
-        }
-        confirmLabel={
-          dialog.kind === "deleteProject" || dialog.kind === "deleteFile"
-            ? "Xóa"
-            : "Tạo"
-        }
-        danger={dialog.kind === "deleteProject" || dialog.kind === "deleteFile"}
+        confirmLabel="Xóa"
+        danger
         onCancel={() => setDialog({ kind: "none" })}
         onConfirm={handleDialogConfirm}
       />

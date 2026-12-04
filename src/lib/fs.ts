@@ -28,10 +28,44 @@ export function normalizePath(p: string): string {
   return p.replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+/g, "/");
 }
 
-function isTextFile(path: string): boolean {
+export function isTextFile(path: string): boolean {
   const base = path.split("/").pop() ?? "";
   const ext = base.includes(".") ? base.split(".").pop()?.toLowerCase() ?? "" : "";
   return TEXT_EXTENSIONS.has(ext);
+}
+
+export async function importProjectZip(
+  name: string,
+  zipBuffer: ArrayBuffer
+): Promise<string> {
+  const zip = await JSZip.loadAsync(zipBuffer);
+  const rawEntries: Array<{ path: string; entry: JSZip.JSZipObject }> = [];
+
+  zip.forEach((relativePath, entry) => {
+    if (entry.dir) return;
+    const norm = normalizePath(relativePath);
+    if (!norm || norm.startsWith("__MACOSX/") || norm.endsWith(".DS_Store")) return;
+    rawEntries.push({ path: norm, entry });
+  });
+
+  const prefix = stripCommonRoot(rawEntries.map((r) => r.path));
+  const files: VirtualFileInput[] = [];
+
+  for (const item of rawEntries) {
+    const cleanPath = prefix ? item.path.slice(prefix.length) : item.path;
+    if (!cleanPath) continue;
+    if (isTextFile(cleanPath)) {
+      const content = await item.entry.async("string");
+      files.push({ path: cleanPath, type: "text", content });
+    } else {
+      const buf = await item.entry.async("uint8array");
+      const copy = new Uint8Array(buf);
+      files.push({ path: cleanPath, type: "binary", content: new Blob([copy.buffer]) });
+    }
+  }
+
+  const mainFile = detectMainFile(files.map((f) => f.path));
+  return createProject(name, files, mainFile);
 }
 
 function generateId(prefix: string): string {

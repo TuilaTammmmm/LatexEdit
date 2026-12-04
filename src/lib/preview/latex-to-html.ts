@@ -193,6 +193,16 @@ function buildCoverPreviewBlock(vars: Record<string, string>): string {
     vars.course ? `COURSE:${vars.course}` : "",
     vars.date ? `DATE:${vars.date}` : "",
     `\\end{covercard}\n\n\u0000PAGEBREAK\u0000\n\n`,
+    `\n\n\\begin{fpagecard}`,
+    vars.university ? `UNIV:${vars.university}` : "",
+    vars.department ? `DEPT:${vars.department}` : "",
+    vars.title ? `TITLE:${vars.title}` : "",
+    vars.subtitle ? `SUB:${vars.subtitle}` : "",
+    authors.length > 0 ? `AUTH:${authors.join(" • ")}` : "",
+    vars.supervisor ? `SUP:${vars.supervisor}` : "",
+    vars.course ? `COURSE:${vars.course}` : "",
+    vars.date ? `DATE:${vars.date}` : "",
+    `\\end{fpagecard}\n\n\u0000PAGEBREAK\u0000\n\n`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -301,19 +311,66 @@ export function renderLatexPages(
     const title = getVal("TITLE");
     const sub = getVal("SUB");
     const auth = getVal("AUTH");
+    const course = getVal("COURSE");
+    const date = getVal("DATE");
+    const logoUrl =
+      assetUrlMap["Figures/Theme/ptit_logo_red-removebg.png"] ??
+      assetUrlMap["Figures/Theme/IPLeiria-Logo-W.pdf"] ??
+      "";
+    return stash(
+      `<div class="-mx-12 -my-12 min-h-[1040px] bg-[#642b33] text-white px-14 py-14 flex flex-col justify-between relative overflow-hidden">` +
+        `<div class="space-y-2">` +
+          (logoUrl && !logoUrl.endsWith(".pdf")
+            ? `<img src="${escapeHtml(logoUrl)}" alt="Logo" class="h-14 w-auto mb-4 brightness-110" />`
+            : univ
+              ? `<div class="text-xs font-bold tracking-widest uppercase text-rose-200">${univ}</div>`
+              : "") +
+        `</div>` +
+        `<div class="my-auto py-12 space-y-4">` +
+          (title ? `<div class="text-3xl font-bold leading-snug tracking-wide uppercase">${title}</div>` : "") +
+          (sub ? `<div class="text-lg text-rose-100/95 leading-relaxed">${sub}</div>` : "") +
+          (auth ? `<div class="text-sm font-medium text-white pt-4">${auth}</div>` : "") +
+        `</div>` +
+        `<div class="space-y-6 text-xs text-rose-100/85">` +
+          `<div class="space-y-1">${dept ? `<div>${dept}</div>` : ""}${course ? `<div>${course}</div>` : ""}</div>` +
+          (date ? `<div class="text-sm font-medium text-white pt-4">${date}</div>` : "") +
+        `</div>` +
+      `</div>`,
+      2600,
+      true
+    );
+  });
+
+  src = src.replace(/\\begin\{fpagecard\}([\s\S]*?)\\end\{fpagecard\}/g, (_, inner: string) => {
+    const getVal = (prefix: string) => {
+      const m = inner.match(new RegExp(`^${prefix}:(.*)$`, "m"));
+      return m ? escapeHtml(m[1].trim()) : "";
+    };
+    const dept = getVal("DEPT");
+    const title = getVal("TITLE");
+    const sub = getVal("SUB");
+    const auth = getVal("AUTH");
     const sup = getVal("SUP");
     const course = getVal("COURSE");
     const date = getVal("DATE");
+    const logoUrl = assetUrlMap["Figures/Theme/ptit_logo_red-removebg.png"] ?? "";
     return stash(
-      `<div class="my-8 p-10 rounded-lg border border-zinc-200 bg-gradient-to-br from-[#5b232a] to-[#3c151a] text-white text-center space-y-4 shadow-md">` +
-        (univ ? `<div class="text-xs uppercase tracking-widest text-rose-200">${univ}${dept ? ` • ${dept}` : ""}</div>` : "") +
-        (title ? `<div class="text-2xl font-bold tracking-wide pt-3">${title}</div>` : "") +
-        (sub ? `<div class="text-base text-rose-100">${sub}</div>` : "") +
-        (auth ? `<div class="text-sm text-rose-100/90 pt-4">${auth}</div>` : "") +
-        (sup ? `<div class="text-xs text-rose-200/80">Giảng viên hướng dẫn: ${sup}</div>` : "") +
-        (course || date ? `<div class="text-xs text-rose-200/70 pt-3">${[course, date].filter(Boolean).join(" • ")}</div>` : "") +
+      `<div class="min-h-[920px] flex flex-col justify-between py-4">` +
+        `<div>` +
+          (logoUrl ? `<img src="${escapeHtml(logoUrl)}" alt="Logo" class="h-14 w-auto" />` : "") +
+        `</div>` +
+        `<div class="my-auto py-10 space-y-4">` +
+          (title ? `<div class="text-2xl font-bold text-zinc-900 leading-snug uppercase">${title}</div>` : "") +
+          (sub ? `<div class="text-base text-zinc-700 leading-relaxed">${sub}</div>` : "") +
+          (auth ? `<div class="text-sm font-semibold text-zinc-800 pt-2">${auth}</div>` : "") +
+          (sup ? `<div class="text-sm text-zinc-700 pt-6"><span class="font-semibold">Giảng viên hướng dẫn:</span> ${sup}</div>` : "") +
+        `</div>` +
+        `<div class="space-y-6 text-xs text-zinc-600">` +
+          `<div class="space-y-1">${dept ? `<div>${dept}</div>` : ""}${course ? `<div>${course}</div>` : ""}</div>` +
+          (date ? `<div class="text-sm text-zinc-800 pt-2">${date}</div>` : "") +
+        `</div>` +
       `</div>`,
-      2200,
+      2600,
       true
     );
   });
@@ -378,13 +435,25 @@ export function renderLatexPages(
     }
   );
 
-  src = src.replace(/^\\chapter\*?\{([^\n{}]+)\}$/gm, (_, title) =>
-    stash(
-      `<h1 class="text-2xl font-bold text-zinc-900 border-b border-zinc-300 pb-2 mt-2 mb-4">${renderInline(title, assetUrlMap)}</h1>`,
-      260,
+  let chapIndex = 0;
+  src = src.replace(/^\\chapter(\*?)\{([^\n{}]+)\}$/gm, (_, star: string, title: string) => {
+    if (star) {
+      return stash(
+        `<h1 class="text-2xl font-normal tracking-wide uppercase text-zinc-900 text-right mt-6 mb-10">${renderInline(title, assetUrlMap)}</h1>`,
+        320,
+        true
+      );
+    }
+    chapIndex++;
+    return stash(
+      `<div class="mt-4 mb-8 text-right space-y-3">` +
+        `<div class="inline-flex items-center gap-3 text-3xl font-light text-zinc-800 border-l-2 border-zinc-800 pl-3">${chapIndex}</div>` +
+        `<h1 class="text-2xl font-normal tracking-wide uppercase text-zinc-900">${renderInline(title, assetUrlMap)}</h1>` +
+      `</div>`,
+      360,
       true
-    )
-  );
+    );
+  });
   src = src.replace(/^\\section\*?\{([^\n{}]+)\}$/gm, (_, title) =>
     stash(
       `<h2 class="text-lg font-bold text-zinc-900 mt-5 mb-2">${renderInline(title, assetUrlMap)}</h2>`,

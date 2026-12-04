@@ -1,17 +1,17 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
   FileCode2,
   FileImage,
-  FilePlus2,
   Folder,
   FolderOpen,
-  ImagePlus,
+  FolderUp,
   Pencil,
   Trash2,
+  Upload,
 } from "lucide-react";
 import type { VirtualFileRecord } from "@/lib/types";
 
@@ -19,8 +19,7 @@ interface FileTreeProps {
   files: VirtualFileRecord[];
   activePath: string | null;
   onSelectFile: (path: string) => void;
-  onRequestNewFile: () => void;
-  onUploadImages: (files: FileList) => void;
+  onOpenUploadModal: (mode: "upload" | "folder" | "create") => void;
   onRename: (oldPath: string, newPath: string) => void;
   onRequestDelete: (path: string) => void;
 }
@@ -74,15 +73,13 @@ export function FileTree({
   files,
   activePath,
   onSelectFile,
-  onRequestNewFile,
-  onUploadImages,
+  onOpenUploadModal,
   onRename,
   onRequestDelete,
 }: FileTreeProps) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [editingPath, setEditingPath] = useState<string | null>(null);
   const [editingValue, setEditingValue] = useState<string>("");
-  const imageInputRef = useRef<HTMLInputElement>(null);
 
   const tree = useMemo(() => buildTree(files), [files]);
 
@@ -203,33 +200,21 @@ export function FileTree({
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={onRequestNewFile}
-            title="Thêm file mới"
-            className="p-1 rounded-md hover:bg-white/8 text-zinc-400 hover:text-white transition"
+            onClick={() => onOpenUploadModal("upload")}
+            title="Tải tệp lên / Tạo tệp mới"
+            className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md hover:bg-white/8 text-[11px] text-zinc-300 hover:text-white transition"
           >
-            <FilePlus2 className="w-3.5 h-3.5" />
+            <Upload className="w-3.5 h-3.5 text-indigo-400" />
+            <span>Up file</span>
           </button>
           <button
             type="button"
-            onClick={() => imageInputRef.current?.click()}
-            title="Tải ảnh vào Figures/"
-            className="p-1 rounded-md hover:bg-white/8 text-zinc-400 hover:text-white transition"
+            onClick={() => onOpenUploadModal("folder")}
+            title="Up cả thư mục"
+            className="p-1 rounded-md hover:bg-white/8 text-zinc-400 hover:text-amber-300 transition"
           >
-            <ImagePlus className="w-3.5 h-3.5" />
+            <FolderUp className="w-3.5 h-3.5" />
           </button>
-          <input
-            ref={imageInputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files && e.target.files.length > 0) {
-                onUploadImages(e.target.files);
-                e.target.value = "";
-              }
-            }}
-          />
         </div>
       </div>
 

@@ -170,7 +170,7 @@ export function PreviewPane({
             {pages.map((pageHtml, idx) => (
               <article
                 key={idx}
-                className="bg-white text-zinc-900 rounded-sm shadow-2xl print:shadow-none px-12 py-12 max-w-[794px] min-h-[1040px] mx-auto font-[Georgia,'Times_New_Roman',serif] flex flex-col justify-between print:break-after-page"
+                className="bg-white text-zinc-900 rounded-sm shadow-2xl print:shadow-none px-12 py-12 max-w-[794px] min-h-[1040px] mx-auto font-['Times_New_Roman',Times,serif] flex flex-col justify-between print:break-after-page overflow-hidden"
               >
                 <div
                   className="prose prose-sm max-w-none"
