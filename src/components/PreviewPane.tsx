@@ -75,7 +75,7 @@ export function PreviewPane({
             )}
           </div>
         ) : (
-          <article className="bg-white text-zinc-900 rounded-sm shadow-2xl print:shadow-none px-10 py-12 max-w-[794px] mx-auto min-h-full font-serif">
+          <article className="bg-white text-zinc-900 rounded-sm shadow-2xl print:shadow-none px-10 py-12 max-w-[794px] mx-auto min-h-full font-[Georgia,'Times_New_Roman',serif]">
             {html ? (
               <div
                 className="prose prose-sm max-w-none"

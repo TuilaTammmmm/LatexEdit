@@ -42,7 +42,10 @@ function renderInline(raw: string, assetUrlMap: Record<string, string>): string 
 
   text = text.replace(
     /\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}/g,
-    (_, path) => {
+    (_, path: string) => {
+      if (/\.pdf$/i.test(path.trim())) {
+        return `<span class="inline-block px-2 py-1 text-xs bg-zinc-100 border border-zinc-200 rounded text-zinc-500">[PDF Asset: ${escapeHtml(path)}]</span>`;
+      }
       const url = assetUrlMap[path] ?? "";
       return url
         ? `<img src="${escapeHtml(url)}" alt="${escapeHtml(path)}" class="max-w-full rounded border border-zinc-200 my-2" />`
@@ -134,7 +137,7 @@ function stripPreambleNoise(src: string): string {
 
   // Remove single-line preamble/layout commands
   const noiseCmds =
-    /^\\(documentclass|usepackage|pagenumbering|renewcommand|makeglossaries|loadglsentries|printglossary|printbibliography|thispagestyle|tableofcontents|listoffigures|listoftables|begin\{document\}|end\{document\}|title|subtitle|author|date|firstauthor|secondauthor|thirdauthor|fourthauthor|fifthauthor|sixthauthor|seventhauthor|supervisor|supervisormail|university|department|degree|course|maketitle|newpage|clearpage|null)(\[[^\]]*\])?(\{[^}]*\})*.*$/;
+    /^\\(documentclass|usepackage|pagenumbering|renewcommand|makeglossaries|loadglsentries|printglossary|printbibliography|thispagestyle|tableofcontents|listoffigures|listoftables|begin\{document\}|end\{document\}|title|subtitle|author|date|firstauthor|secondauthor|thirdauthor|fourthauthor|fifthauthor|sixthauthor|seventhauthor|supervisor|supervisormail|university|department|degree|course|maketitle|newpage|clearpage|null|newgeometry|restoregeometry|pdfbookmark|ClearShipoutPictureBG|AddToShipoutPictureBG\*?)(\[[^\]]*\])?(\{[^}]*\})*.*$/;
 
   const lines = out
     .split("\n")
@@ -163,7 +166,7 @@ export function renderLatexPreview(
   assetUrlMap: Record<string, string>,
   textFilesMap?: Record<string, string>
 ): string {
-  const expandedIncludes = resolveIncludes(latex, textFilesMap);
+  const expandedIncludes = resolveIncludes(latex.normalize("NFC"), textFilesMap);
   const cleaned = stripPreambleNoise(expandedIncludes);
 
   const blocks: string[] = [];
@@ -192,7 +195,7 @@ export function renderLatexPreview(
       const imgMatch = inner.match(/\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}/);
       const capMatch = inner.match(/\\caption\{([^}]*)\}/);
       const path = imgMatch?.[1] ?? "";
-      const url = assetUrlMap[path] ?? "";
+      const url = /\.pdf$/i.test(path.trim()) ? "" : assetUrlMap[path] ?? "";
       const imgHtml = url
         ? `<img src="${escapeHtml(url)}" alt="${escapeHtml(path)}" class="mx-auto max-h-80 rounded border border-zinc-200" />`
         : `<div class="py-6 px-4 bg-zinc-50 rounded border border-dashed border-zinc-300 text-zinc-500 text-xs">[Hình ảnh: ${escapeHtml(path)}]</div>`;

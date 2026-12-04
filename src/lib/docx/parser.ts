@@ -111,6 +111,12 @@ function guessMimeType(ext: string): string {
 }
 
 function detectHeadingLevel(p: Element, plainText: string): number {
+  const trimmed = plainText.trim();
+  // Skip Word Table-of-Contents entries that end with tab/spaces + page number (e.g. "Chương 3: ...\t10")
+  if (/\t\d+$/.test(plainText) || /\s{2,}\d{1,3}$/.test(trimmed)) {
+    return 0;
+  }
+
   const pPr = findChild(p, "pPr");
   if (pPr) {
     const pStyle = findChild(pPr, "pStyle");
@@ -120,13 +126,17 @@ function detectHeadingLevel(p: Element, plainText: string): number {
     if (/^Title$/i.test(val)) return 1;
   }
 
-  const trimmed = plainText.trim();
   if (/^(CHƯƠNG|CHAPTER|PHẦN)\s+\d+/i.test(trimmed)) return 1;
-  if (/^(LỜI CẢM ƠN|TÓM TẮT|MỞ ĐẦU|LỜI MỞ ĐẦU|KẾT LUẬN|TÀI LIỆU THAM KHẢO|PHỤ LỤC)$/i.test(trimmed)) {
+  if (
+    /^(LỜI CẢM ƠN|TÓM TẮT|LỜI MỞ ĐẦU.*|MỞ ĐẦU|KẾT LUẬN.*|TÀI LIỆU THAM KHẢO|PHỤ LỤC|DANH MỤC TỪ VIẾT TẮT|DANH SÁCH BẢNG BIỂU|DANH SÁCH HÌNH VẼ|MỤC LỤC NỘI DUNG)$/i.test(
+      trimmed
+    )
+  ) {
     return 1;
   }
-  if (/^\d+\.\d+\.\d+\s+\S+/.test(trimmed) && trimmed.length < 120) return 3;
-  if (/^\d+\.\d+\s+\S+/.test(trimmed) && trimmed.length < 120) return 2;
+  if (/^Mục\s+\d+\.\d+/i.test(trimmed) && trimmed.length < 120) return 2;
+  if (/^\d+\.\d+\.\d+\.?\s+\S+/.test(trimmed) && trimmed.length < 120) return 3;
+  if (/^\d+\.\d+\.?\s+\S+/.test(trimmed) && trimmed.length < 120) return 2;
   return 0;
 }
 
