@@ -273,6 +273,7 @@ export async function compileProject(
     biber: pf.needsBiber,
     makeindex: pf.needsMakeindex,
     rerun: true,
+    verbose: "info",
     additionalFiles,
   });
 
