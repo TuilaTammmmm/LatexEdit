@@ -93,7 +93,21 @@ export async function ensureEngine(
       }
       try {
         await r.initialize(true); // true = Web Worker
-      } catch {
+      } catch (workerErr) {
+        // Check if the asset path is reachable (e.g. 404 on Vercel when
+        // public/core/ is gitignored and NEXT_PUBLIC_BUSYTEX_BASE_PATH is unset).
+        try {
+          const probe = await fetch(`${BUSYTEX_BASE_PATH}/busytex_worker.js`, { method: "HEAD" });
+          if (!probe.ok) {
+            throw new Error(
+              `Không tìm thấy engine BusyTeX tại "${BUSYTEX_BASE_PATH}" (HTTP ${probe.status}). Hãy chạy local với thư mục public/core/busytex hoặc cấu hình NEXT_PUBLIC_BUSYTEX_BASE_PATH.`
+            );
+          }
+        } catch (probeErr) {
+          if (probeErr instanceof Error && probeErr.message.includes("BusyTeX")) {
+            throw probeErr;
+          }
+        }
         // Fall back to direct main-thread initialization when Worker fails
         // (e.g. cross-origin BUSYTEX_BASE_PATH or browser Worker restrictions).
         try {
@@ -101,7 +115,17 @@ export async function ensureEngine(
         } catch {
           // ignore
         }
-        await r.initialize(false);
+        try {
+          await r.initialize(false);
+        } catch (directErr) {
+          const msg =
+            directErr instanceof Error
+              ? directErr.message
+              : workerErr instanceof Error
+                ? workerErr.message
+                : "Không thể tải script BusyTeX (kiểm tra CORS hoặc đường dẫn asset).";
+          throw new Error(msg);
+        }
       }
     })().catch((err) => {
       initPromise = null;

@@ -156,6 +156,7 @@ function renderTableBlock(
   // every page of a longtable, the preview shows the header once.
   const cleaned = body
     .replace(/\\caption\{(?:[^{}]|\{[^{}]*\})*\}/g, "")
+    .replace(/\\label\{[^}]*\}/g, "")
     .replace(/\\endfirsthead[\s\S]*?\\endhead/g, "")
     .replace(/\\endfoot[\s\S]*?\\endlastfoot/g, "")
     .replace(/\\end(firsthead|head|foot|lastfoot)\b/g, "")
