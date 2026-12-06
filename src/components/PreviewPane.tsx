@@ -39,7 +39,7 @@ import {
   moveBlockWithinFile,
   patchSourceSlice,
 } from "@/lib/preview/latex-patcher";
-import { analyzeLatexProject } from "@/lib/preview/diagnostics";
+import { analyzeLatexProject, type LatexDiagnostic } from "@/lib/preview/diagnostics";
 import { ImageBlockOverlay } from "./ImageBlockOverlay";
 import { InlineBlockEditor } from "./InlineBlockEditor";
 import { TableBlockEditor } from "./TableBlockEditor";
@@ -111,6 +111,8 @@ interface PreviewPaneProps {
   pdfCompileStatus?: {
     state: "idle" | "compiling" | "done" | "error";
     message: string;
+    log?: string;
+    diagnostics?: LatexDiagnostic[];
   };
 }
 
@@ -952,7 +954,7 @@ export function PreviewPane({  mainFile,
         </div>
         {pdfCompileStatus && pdfCompileStatus.state !== "idle" && (
           <div
-            className={`px-3 py-1 text-[11px] border-t ${
+            className={`px-3 py-1 text-[11px] border-t flex items-center justify-between gap-2 ${
               pdfCompileStatus.state === "error"
                 ? "text-red-300 border-red-400/20 bg-red-500/10"
                 : pdfCompileStatus.state === "done"
@@ -960,7 +962,16 @@ export function PreviewPane({  mainFile,
                   : "text-zinc-300 border-white/10 bg-white/5"
             }`}
           >
-            {pdfCompileStatus.message}
+            <span className="truncate">{pdfCompileStatus.message}</span>
+            {(pdfCompileStatus.log || (pdfCompileStatus.diagnostics?.length ?? 0) > 0) && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("errors")}
+                className="shrink-0 px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white text-[10px] font-medium transition"
+              >
+                Xem log
+              </button>
+            )}
           </div>
         )}
 
@@ -1062,16 +1073,48 @@ export function PreviewPane({  mainFile,
       >
         {activeTab === "errors" ? (
           <div className="max-w-2xl mx-auto space-y-2">
-            {diagnostics.length === 0 ? (
-              <div className="bg-[#101218] border border-emerald-500/20 rounded-xl p-6 text-center space-y-2">
-                <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
-                <p className="text-sm font-medium text-emerald-200">
-                  Không phát hiện lỗi biên dịch cấu trúc!
-                </p>
-                <p className="text-xs text-zinc-400">
-                  Mọi đường dẫn \include, hình ảnh \includegraphics, môi trường và dấu ngoặc đều hợp lệ.
-                </p>
+            {pdfCompileStatus?.diagnostics && pdfCompileStatus.diagnostics.length > 0 && (
+              <div className="space-y-2 mb-4">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Lỗi / Cảnh báo từ trình biên dịch TeX ({pdfCompileStatus.diagnostics.length})
+                </div>
+                {pdfCompileStatus.diagnostics.map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => onJumpToFile(d.file)}
+                    className="w-full text-left bg-[#101218] hover:bg-[#151822] border border-white/10 rounded-lg p-3 flex items-start gap-2.5 transition"
+                  >
+                    {d.severity === "error" ? (
+                      <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="font-mono text-sky-300 truncate">{d.file}</span>
+                        {d.line > 0 && (
+                          <span className="text-zinc-500 shrink-0">Dòng {d.line}</span>
+                        )}
+                      </div>
+                      <p className="text-xs text-zinc-200 mt-1">{d.message}</p>
+                    </div>
+                  </button>
+                ))}
               </div>
+            )}
+            {diagnostics.length === 0 ? (
+              !pdfCompileStatus?.diagnostics?.length && (
+                <div className="bg-[#101218] border border-emerald-500/20 rounded-xl p-6 text-center space-y-2">
+                  <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
+                  <p className="text-sm font-medium text-emerald-200">
+                    Không phát hiện lỗi biên dịch cấu trúc!
+                  </p>
+                  <p className="text-xs text-zinc-400">
+                    Mọi đường dẫn \include, hình ảnh \includegraphics, môi trường và dấu ngoặc đều hợp lệ.
+                  </p>
+                </div>
+              )
             ) : (
               diagnostics.map((d) => (
                 <button
@@ -1098,6 +1141,25 @@ export function PreviewPane({  mainFile,
                   </div>
                 </button>
               ))
+            )}
+            {pdfCompileStatus?.log && (
+              <div className="mt-4 bg-[#0d0f14] border border-white/10 rounded-lg overflow-hidden">
+                <div className="px-3 py-2 border-b border-white/8 flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    TeX Compiler Log
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => navigator.clipboard?.writeText(pdfCompileStatus.log ?? "")}
+                    className="px-2 py-0.5 rounded bg-white/8 hover:bg-white/15 text-[11px] text-zinc-200 transition"
+                  >
+                    Sao chép log
+                  </button>
+                </div>
+                <pre className="p-3 text-[11px] font-mono text-zinc-300 max-h-[420px] overflow-auto whitespace-pre-wrap break-words leading-relaxed">
+                  {pdfCompileStatus.log}
+                </pre>
+              </div>
             )}
           </div>
         ) : isActiveBinary && activePath ? (

@@ -60,6 +60,8 @@ export function ConsoleWorkspace() {
   const [pdfCompileStatus, setPdfCompileStatus] = useState<{
     state: "idle" | "compiling" | "done" | "error";
     message: string;
+    log?: string;
+    diagnostics?: import("@/lib/preview/diagnostics").LatexDiagnostic[];
   }>({ state: "idle", message: "" });
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [uploadState, setUploadState] = useState<{
@@ -360,6 +362,8 @@ export function ConsoleWorkspace() {
         setPdfCompileStatus({
           state: "done",
           message: `Đã biên dịch xong PDF thật${warns ? ` (${warns} cảnh báo)` : ""}.`,
+          log: outcome.log,
+          diagnostics: outcome.diagnostics,
         });
       } else {
         const first = outcome.diagnostics.find((d) => d.severity === "error");
@@ -368,6 +372,8 @@ export function ConsoleWorkspace() {
           message: first
             ? `${first.file}:${first.line || "?"} — ${first.message}`
             : "Biên dịch thất bại (xem log).",
+          log: outcome.log,
+          diagnostics: outcome.diagnostics,
         });
       }
     } catch (err) {
