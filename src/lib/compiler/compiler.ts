@@ -160,6 +160,24 @@ function normalizeText(s: string): string {
 }
 
 /**
+ * Shim packages that are absent from BusyTeX's preloaded TeX Live packs
+ * (newpxmath/newpxtext -> mathpazo, minted -> listings + no-op \setminted,
+ * and fontspec -> \sffamily when paired with T5 vietnam) without mutating
+ * the user's saved files.
+ */
+function patchForWasmCompiler(content: string, hasVietnam: boolean): string {
+  let out = stripUnusedBabelPortuguese(content)
+    .replace(/\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{newpx(?:math|text)\}/g, "\\usepackage{mathpazo}")
+    .replace(/\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{minted\}/g, "\\usepackage{listings}\n\\providecommand{\\setminted}[2][]{}");
+  if (hasVietnam) {
+    out = out
+      .replace(/\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{fontspec\}/g, "% fontspec shimmed for pdfLaTeX+vietnam")
+      .replace(/\\newcommand\{\\latofont\}\{\\fontspec\{[^}]*\}\}/g, "\\newcommand{\\latofont}{\\sffamily}");
+  }
+  return out;
+}
+
+/**
  * Compile a whole project to a real PDF.
  *
  * `files` is every project file (text as string, images as Uint8Array).
@@ -176,12 +194,12 @@ export async function compileProject(
 ): Promise<CompileOutcome> {
   cancelledFlag = false;
   const mainFile = files.find((f) => f.path === mainTexPath);
-  const mainTex =
+  const rawMainTex =
     typeof mainFile?.content === "string" ? mainFile.content : "";
   const filePaths = new Set(files.map((f) => f.path));
   // The document class can force the engine (fontspec lives in the .cls
   // for this template), so pass its content to preflight too.
-  const classMatch = mainTex.match(/\\documentclass(\[[^\]]*\])?\{([^}]+)\}/);
+  const classMatch = rawMainTex.match(/\\documentclass(\[[^\]]*\])?\{([^}]+)\}/);
   const classFile = classMatch
     ? files.find(
         (f) =>
@@ -189,8 +207,13 @@ export async function compileProject(
           f.path.endsWith(`/${classMatch[2]}.cls`)
       )
     : undefined;
-  const classContent =
+  const rawClassContent =
     typeof classFile?.content === "string" ? classFile.content : "";
+  const hasVietnam = /\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{vietnam\}/.test(
+    rawMainTex + "\n" + rawClassContent
+  );
+  const mainTex = patchForWasmCompiler(rawMainTex, hasVietnam);
+  const classContent = patchForWasmCompiler(rawClassContent, hasVietnam);
   const pf = preflight(mainTex, filePaths, mainTexPath, classContent);
 
   // A pre-flight error (missing \documentclass, missing image) blocks
@@ -210,9 +233,10 @@ export async function compileProject(
 
   const engine = pf.engine === "xelatex" ? new XeLatex(getRunner()) : new PdfLatex(getRunner());
   const prepareText = (path: string, content: string): string => {
-    const cleaned = path.toLowerCase().endsWith(".cls")
-      ? stripUnusedBabelPortuguese(content)
-      : content;
+    const cleaned =
+      path.toLowerCase().endsWith(".cls") || path.toLowerCase().endsWith(".tex")
+        ? patchForWasmCompiler(content, hasVietnam)
+        : content;
     return normalizeText(cleaned);
   };
   const additionalFiles: ProjectFileInput[] = files
