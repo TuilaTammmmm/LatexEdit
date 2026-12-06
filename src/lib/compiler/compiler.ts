@@ -168,10 +168,22 @@ function normalizeText(s: string): string {
 function patchForWasmCompiler(content: string, hasVietnam: boolean): string {
   let out = stripUnusedBabelPortuguese(content)
     .replace(/\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{newpx(?:math|text)\}/g, "\\usepackage{mathpazo}")
-    .replace(/\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{minted\}/g, "\\usepackage{listings}\n\\providecommand{\\setminted}[2][]{}");
+    .replace(
+      /\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{minted\}/g,
+      "\\usepackage{listings}\n\\providecommand{\\setminted}[2][]{}\n\\providecommand{\\usemintedstyle}[2][]{}\n\\providecommand{\\mintinline}[3][]{\\texttt{#3}}"
+    )
+    .replace(/\\begin\{minted\}(?:\[[^\]]*\])?\{[^}]*\}/g, "\\begin{lstlisting}")
+    .replace(/\\end\{minted\}/g, "\\end{lstlisting}");
   if (hasVietnam) {
     out = out
-      .replace(/\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{fontspec\}/g, "% fontspec shimmed for pdfLaTeX+vietnam")
+      .replace(
+        /\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{fontspec\}/g,
+        "% fontspec shimmed for pdfLaTeX+vietnam"
+      )
+      .replace(
+        /^[ \t]*\\(?:setmainfont|setsansfont|setmonofont|defaultfontfeatures)\b.*$/gm,
+        "% $&"
+      )
       .replace(/\\newcommand\{\\latofont\}\{\\fontspec\{[^}]*\}\}/g, "\\newcommand{\\latofont}{\\sffamily}");
   }
   return out;
