@@ -1,36 +1,72 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# LatexEdit Console — Word to LaTeX
+
+Browser-based Word (`.docx`) to multi-file LaTeX converter and IDE built with Next.js, CodeMirror 6, KaTeX, Dexie (IndexedDB), and `texlyre-busytex`.
+
+## Features
+
+- **Word (`.docx`) Import & Smart Splitting**: Parses `.docx` documents (headings, lists, tables, images, OMML equations) and emits structured multi-file LaTeX projects.
+- **CodeMirror 6 Editor**: Multi-file project workspace persisted in IndexedDB via Dexie.
+- **Live A4 Preview & Inline Editing**: Instant HTML/KaTeX preview paginated into A4 sheets with source mapping, diagnostics, and inline block/table/image editing.
+- **In-Browser LaTeX Compilation**: Real pdfLaTeX / XeLaTeX / biber compilation in a Web Worker using `texlyre-busytex` (TeX Live 2026 WASM) with bundled `vntex` support for Vietnamese (`public/tex/vntex/`).
+
+## Tech Stack
+
+- **Framework**: Next.js 16 (App Router, Turbopack), React 19, TypeScript, Tailwind CSS 4
+- **Editor & Math**: `@uiw/react-codemirror` (CodeMirror 6), `katex`
+- **Storage & Parsing**: `dexie`, `jszip`, `@xmldom/xmldom`
+- **TeX Engine**: `texlyre-busytex`
+- **Testing**: Vitest (unit/regression), Playwright (E2E)
 
 ## Getting Started
 
-First, run the development server:
+### 1. Install dependencies
+
+```bash
+npm install
+```
+
+### 2. Configure environment & BusyTeX assets (for PDF compilation)
+
+Copy `.env.example` to `.env.local`:
+
+```bash
+cp .env.example .env.local
+```
+
+Download the BusyTeX WASM binary and TeX Live data packs (~125 MB minimum) into `public/core/` (git-ignored):
+
+```bash
+npx texlyre-busytex download-assets ./public/core
+```
+
+See [docs/compiler-assets.md](docs/compiler-assets.md) for production hosting details (e.g., GitHub Releases CDN for Vercel).
+
+### 3. Run the development server
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Available Scripts
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Command | Description |
+| :--- | :--- |
+| `npm run dev` | Start the Next.js development server |
+| `npm run build` | Create a production build |
+| `npm run start` | Start the production server |
+| `npm run lint` | Run ESLint |
+| `npm test` | Run Vitest unit & regression tests |
+| `npm run test:e2e` | Run Playwright end-to-end tests (requires `npm run build` first) |
 
-## Learn More
+## Project Structure
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `src/app/` — Next.js App Router pages and global styles
+- `src/components/` — Workspace, CodeMirror editor, A4 preview pane, inline editors, modals
+- `src/lib/docx/` — `.docx` parser, OMML equation converter, LaTeX emitter
+- `src/lib/preview/` — LaTeX-to-HTML previewer, diagnostics, source-map patcher, table editor
+- `src/lib/compiler/` — BusyTeX Web Worker wrapper, preflight checks, log parser, `vntex` loader
+- `public/tex/vntex/` — Bundled `vntex` package for Vietnamese LaTeX compilation
+- `tests/` — Vitest unit/regression suites and `tests/e2e/` Playwright tests
+- `docs/` — Architecture specs, plans, and compiler asset documentation

@@ -102,7 +102,7 @@ const IPLEIRIA_CLS_STUB = `% IPLeiriaThesis.cls (Preset stub — thay bằng fil
 \\DeclareOption*{\\PassOptionsToClass{\\CurrentOption}{report}}
 \\ProcessOptions\\relax
 \\LoadClass[a4paper,twoside,11pt]{report}
-\\RequirePackage[main=english,portuguese]{babel}
+\\RequirePackage[main=english]{babel}
 \\RequirePackage[utf8]{vietnam}
 \\RequirePackage{graphicx}
 \\RequirePackage{amsmath,amssymb}

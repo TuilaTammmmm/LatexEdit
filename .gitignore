@@ -1,6 +1,4 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
-# dependencies
+# Dependencies
 /node_modules
 /.pnp
 .pnp.*
@@ -10,35 +8,68 @@
 !.yarn/releases
 !.yarn/versions
 
-# testing
-/coverage
-
-# next.js
+# Next.js & build outputs
 /.next/
 /out/
+/build/
+/dist/
 
-# production
-/build
+# TypeScript
+*.tsbuildinfo
+next-env.d.ts
 
-# misc
-.DS_Store
-*.pem
+# Testing & coverage
+/coverage/
+*.lcov
+.vitest-cache/
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
 
-# debug
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Vercel
+.vercel
+
+# BusyTeX large local assets (downloaded via `npx texlyre-busytex download-assets ./public/core`)
+# See docs/compiler-assets.md for details.
+/public/core/
+
+# Logs & caches
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
+*.log
+.eslintcache
+.cache/
 
-# env files (can opt-in for committing if needed)
-.env*
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+*~
 
-# vercel
-.vercel
-
-# typescript
-*.tsbuildinfo
-next-env.d.ts
-
-# superpowers scratch
+# Local scratch & agent working directories
 .superpowers/
+.codegraph/
+.atomic/
+.tmp/
+tmp/
+
+# Sample .docx test files
+/MauTest/
+
+# Documentation & planning drafts
+/docs/
+
+

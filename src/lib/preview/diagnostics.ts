@@ -146,5 +146,33 @@ export function analyzeLatexProject(
     checkFileDiagnostics(path, content, textFiles, assetPaths, diagnostics);
   }
 
+  // Duplicate \chapter titles: the classic symptom of TOC entries being
+  // converted into chapters (the same "PHẦN 1" appears twice, once from the
+  // contents list and once from the real heading).
+  const chapterTitles = new Map<string, Array<{ file: string; line: number }>>();
+  for (const [path, content] of Object.entries(textFiles)) {
+    if (!path.toLowerCase().endsWith(".tex")) continue;
+    content.split("\n").forEach((line, idx) => {
+      const m = line.match(/\\chapter\*?\{([^}]+)\}/);
+      if (!m) return;
+      const key = m[1].trim().toLowerCase();
+      const list = chapterTitles.get(key) ?? [];
+      list.push({ file: path, line: idx + 1 });
+      chapterTitles.set(key, list);
+    });
+  }
+  for (const [title, occurrences] of chapterTitles) {
+    if (occurrences.length > 1) {
+      const files = [...new Set(occurrences.map((o) => o.file))].join(", ");
+      diagnostics.push({
+        id: `duplicate-chapter:${title}`,
+        severity: "warning",
+        file: occurrences[0].file,
+        line: occurrences[0].line,
+        message: `Tiêu đề chương "${title}" xuất hiện ${occurrences.length} lần (${files}) — có thể mục lục Word đã bị tách thành chương trùng lặp`,
+      });
+    }
+  }
+
   return diagnostics;
 }

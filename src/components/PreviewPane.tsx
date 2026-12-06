@@ -1,39 +1,481 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
+  Eye,
+  FileDown,
   FileText,
   Image as ImageIcon,
+  Pencil,
+  Plus,
   Printer,
+  RefreshCw,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { renderLatexPages } from "@/lib/preview/latex-to-html";
+import {
+  DEFAULT_TYPOGRAPHY,
+  STANDARD_TYPOGRAPHY,
+  renderLatexPages,
+  renderStructuredPreview,
+  type PreviewBlock,
+  type PreviewPage,
+  type PreviewTypography,
+} from "@/lib/preview/latex-to-html";
+import {
+  buildBlockLatex,
+  insertAfterSourceSpan,
+  moveBlockWithinFile,
+  patchSourceSlice,
+} from "@/lib/preview/latex-patcher";
 import { analyzeLatexProject } from "@/lib/preview/diagnostics";
+import { ImageBlockOverlay } from "./ImageBlockOverlay";
+import { InlineBlockEditor } from "./InlineBlockEditor";
+import { TableBlockEditor } from "./TableBlockEditor";
+
+const HEADING_KINDS: PreviewBlock["kind"][] = [
+  "chapter",
+  "section",
+  "subsection",
+  "subsubsection",
+];
+
+const NON_EDITABLE_KINDS: PreviewBlock["kind"][] = [
+  "cover",
+  "table",
+  "math",
+  // A code listing is raw verbatim text, not rich text — the inline editor
+  // would mangle it. Clicking it shows the jump-only hint (double-click
+  // jumps to the lstlisting in the code editor), like a table.
+  "code",
+  "toc",
+  "lof",
+  "lot",
+  "blank",
+];
+
+/**
+ * What a click on a non-editable block tells the user. These blocks are
+ * jump-only by design (plan v2), but a click that does nothing looks like
+ * a broken edit mode — the first thing a user tries is usually the cover
+ * or a table. The hint names the reason and the working alternative
+ * (double-click jumps to the code).
+ */
+function nonEditableHint(kind: PreviewBlock["kind"]): string {
+  switch (kind) {
+    case "table":
+      return "Bảng chưa sửa trực tiếp được — double-click để mở trong editor.";
+    case "cover":
+      return "Bìa sửa trong Variables — double-click để mở file.";
+    case "math":
+      return "Công thức chỉ xem ở đây — double-click để mở trong editor.";
+    case "toc":
+      return "Mục lục tự tạo từ tiêu đề — bấm vào một mục để nhảy tới trang đó.";
+    case "lof":
+      return "Danh sách hình vẽ tự tạo từ chú thích hình — double-click để mở trong editor.";
+    case "lot":
+      return "Danh sách bảng biểu tự tạo từ chú thích bảng — double-click để mở trong editor.";
+    case "blank":
+      return "Trang trắng tự tạo sau bìa — double-click để mở trong editor.";
+    default:
+      return "Khối này chưa sửa trực tiếp được — double-click để mở trong editor.";
+  }
+}
 
 interface PreviewPaneProps {
   mainFile: string;
+  /** Active project id: a project switch re-compiles even when the new
+      project has the same main-file name. */
+  projectId?: string;
+  /** Bumps when files are (re)loaded for a project (never on a keystroke):
+      the compile trigger that fires after the new files have arrived. */
+  filesVersion?: number;
   activePath: string | null;
   isActiveBinary: boolean;
   assetUrlMap: Record<string, string>;
   textFilesMap: Record<string, string>;
+  /** Preview pane width in % of the main row (draggable divider; default 45). */
+  widthPct?: number;
   onJumpToFile: (path: string) => void;
+  /** Task 3/6 (editable-preview plan v2): wired by ConsoleWorkspace. */
+  onJumpToSource?: (file: string, line: number) => void;
+  onPatchFile?: (file: string, nextContent: string) => Promise<void>;
+  /** Phase 1 (Hướng A): compile a real PDF with the WASM TeX engine. */
+  onCompilePdf?: () => void;
+  pdfCompileStatus?: {
+    state: "idle" | "compiling" | "done" | "error";
+    message: string;
+  };
 }
 
-export function PreviewPane({
-  mainFile,
+/**
+ * Task 0 (editable-preview plan v2): one A4 page rendered on its own, so
+ * Task 6 can swap `pageHtml: string` for `blocks: PreviewBlock[]` without
+ * touching the A4 frame, footer, zoom or print layout.
+ * Pagination contract: page breaks come from `renderLatexPages` (weight
+ * budget 2800, chapter/cover/toc start a new page); `renderStructuredPreview`
+ * (Task 1) must reproduce the same page count and TOC page numbers.
+ */
+function PreviewPageView({
+  pageHtml,
+  pageNumber,
+  pageCount,
+  style,
+}: {
+  pageHtml: string;
+  pageNumber: number;
+  pageCount: number;
+  /** Typography (font size / family / line spacing) from the toolbar. */
+  style?: React.CSSProperties;
+}) {
+  return (
+    <article
+      style={style}
+      className="bg-white text-zinc-900 rounded-sm shadow-2xl print:shadow-none px-[121px] pt-[94px] pb-[94px] w-[794px] min-w-[794px] min-h-[1123px] shrink-0 relative flex flex-col print:break-after-page overflow-hidden print:overflow-visible"
+    >
+      <div
+        className="prose prose-sm max-w-none"
+        dangerouslySetInnerHTML={{ __html: pageHtml }}
+      />
+      <footer className="absolute bottom-[34px] left-[121px] right-[121px] flex items-center justify-end text-[11px] text-zinc-400 font-sans print:text-zinc-500">
+        <span>
+          Trang {pageNumber} / {pageCount}
+        </span>
+      </footer>
+    </article>
+  );
+}
+
+interface BlockViewProps {
+  block: PreviewBlock;
+  isSelected: boolean;
+  isEditing: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  floatPlacement: "H" | "htbp";
+  /** View mode: plain rendering, double-click jumps, no editing chrome. */
+  readOnly?: boolean;
+  /** Hint text for this block (non-editable block clicked in edit mode). */
+  notice: string | null;
+  onSelect: (block: PreviewBlock) => void;
+  onEdit: (block: PreviewBlock) => void;
+  onJump: (block: PreviewBlock) => void;
+  onPatch: (block: PreviewBlock, nextRaw: string) => void;
+  onMove: (block: PreviewBlock, dir: "up" | "down") => void;
+  onCancelEdit: () => void;
+  onNotice: (block: PreviewBlock) => void;
+}
+
+/**
+ * One source-mapped block in edit mode. Text blocks open the inline editor
+ * on click; figure/image blocks open the image overlay; cover/table/math/toc
+ * blocks are jump-only (double-click jumps to the source line).
+ */
+function BlockView({
+  block,
+  isSelected,
+  isEditing,
+  canMoveUp,
+  canMoveDown,
+  floatPlacement,
+  readOnly,
+  notice,
+  onSelect,
+  onEdit,
+  onJump,
+  onPatch,
+  onMove,
+  onCancelEdit,
+  onNotice,
+}: BlockViewProps) {
+  const jumpToCode = () => onJump(block);
+
+  if (readOnly) {
+    return (
+      <div
+        data-block-id={block.id}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          jumpToCode();
+        }}
+        title="Double-click để xem mã LaTeX"
+        className="group relative rounded-sm px-1 -mx-1 cursor-default"
+      >
+        <div dangerouslySetInnerHTML={{ __html: block.html }} />
+      </div>
+    );
+  }
+
+  if (isEditing && block.editable) {
+    return (
+      <InlineBlockEditor
+        key={block.id}
+        block={block}
+        onSave={(nextRaw) => onPatch(block, nextRaw)}
+        onCancel={onCancelEdit}
+        onJumpToCode={jumpToCode}
+      />
+    );
+  }
+
+  if (!readOnly && block.kind === "table") {
+    return (
+      <TableBlockEditor
+        key={block.id}
+        block={block}
+        onPatch={(nextRaw) => onPatch(block, nextRaw)}
+        onJumpToCode={jumpToCode}
+      />
+    );
+  }
+
+  if (
+    isSelected &&
+    (block.kind === "figure" || block.kind === "image")
+  ) {
+    return (
+      <ImageBlockOverlay
+        key={block.id}
+        block={block}
+        canMoveUp={canMoveUp}
+        canMoveDown={canMoveDown}
+        floatPlacement={floatPlacement}
+        onUpdateLatex={(nextRaw) => onPatch(block, nextRaw)}
+        onMove={(dir) => onMove(block, dir)}
+        onJumpToCode={jumpToCode}
+      />
+    );
+  }
+
+  const editable = block.editable && !NON_EDITABLE_KINDS.includes(block.kind);
+  return (
+    <div
+      data-block-id={block.id}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (editable) {
+          if (block.kind === "figure" || block.kind === "image") {
+            onSelect(block);
+          } else {
+            onEdit(block);
+          }
+        } else {
+          // A click on a jump-only block must say so: silence here reads
+          // as a broken edit mode (the cover and the tables are the first
+          // things anyone tries to click).
+          onNotice(block);
+        }
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        jumpToCode();
+      }}
+      title={
+        editable
+          ? "Bấm để sửa • Double-click để xem mã LaTeX"
+          : "Double-click để xem mã LaTeX"
+      }
+      className={`group relative rounded-sm px-1 -mx-1 ${
+        editable ? "cursor-pointer hover:bg-sky-50/70 hover:outline hover:outline-1 hover:outline-sky-300" : "cursor-default"
+      } ${isSelected ? "outline outline-1 outline-[#642b33] bg-rose-50/40" : ""} ${notice ? "outline outline-1 outline-amber-400 bg-amber-50/60" : ""}`}
+    >
+      <div dangerouslySetInnerHTML={{ __html: block.html }} />
+      {notice && (
+        <div className="print:hidden mt-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 font-sans text-[11px] leading-5 text-amber-800">
+          {notice}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StructuredPageView({
+  page,
+  pageCount,
+  selectedBlockId,
+  editingBlockId,
+  floatPlacement,
+  readOnly,
+  notice,
+  canMove,
+  onSelect,
+  onEdit,
+  onJump,
+  onPatch,
+  onMove,
+  onCancelEdit,
+  onNotice,
+  onInsertAfter,
+  style,
+}: {
+  page: PreviewPage;
+  pageCount: number;
+  selectedBlockId: string | null;
+  editingBlockId: string | null;
+  floatPlacement: "H" | "htbp";
+  readOnly?: boolean;
+  notice: { blockId: string; text: string } | null;
+  canMove: (block: PreviewBlock) => { up: boolean; down: boolean };
+  onSelect: (block: PreviewBlock) => void;
+  onEdit: (block: PreviewBlock) => void;
+  onJump: (block: PreviewBlock) => void;
+  onPatch: (block: PreviewBlock, nextRaw: string) => void;
+  onMove: (block: PreviewBlock, dir: "up" | "down") => void;
+  onCancelEdit: () => void;
+  onNotice: (block: PreviewBlock) => void;
+  onInsertAfter: (block: PreviewBlock) => void;
+  /** Typography (font size / family / line spacing) from the toolbar. */
+  style?: React.CSSProperties;
+}) {
+  return (
+    <article
+      style={style}
+      className="bg-white text-zinc-900 rounded-sm shadow-2xl print:shadow-none px-[121px] pt-[94px] pb-[94px] w-[794px] min-w-[794px] min-h-[1123px] shrink-0 relative flex flex-col print:break-after-page overflow-hidden print:overflow-visible"
+    >
+      <div className="prose prose-sm max-w-none">
+        {page.blocks.map((block) => {
+          const mv = canMove(block);
+          return (
+            <div key={block.id}>
+              <BlockView
+                block={block}
+                isSelected={selectedBlockId === block.id}
+                isEditing={editingBlockId === block.id}
+                canMoveUp={mv.up}
+                canMoveDown={mv.down}
+                floatPlacement={floatPlacement}
+                readOnly={readOnly}
+                notice={notice?.blockId === block.id ? notice.text : null}
+                onSelect={onSelect}
+                onEdit={onEdit}
+                onJump={onJump}
+                onPatch={onPatch}
+                onMove={onMove}
+                onCancelEdit={onCancelEdit}
+                onNotice={onNotice}
+              />
+              {/* Insert-after control between blocks (edit mode only). */}
+              {!readOnly && (
+                <div className="print:hidden group/insert relative flex justify-center py-0.5">
+                  <button
+                    type="button"
+                    title="Chèn đoạn văn mới sau khối này"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onInsertAfter(block);
+                    }}
+                    className="flex h-4 w-4 items-center justify-center rounded-full bg-[#642b33] text-white opacity-0 shadow transition group-hover/insert:opacity-100"
+                  >
+                    <Plus className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <footer className="absolute bottom-[34px] left-[121px] right-[121px] flex items-center justify-end text-[11px] text-zinc-400 font-sans print:text-zinc-500">
+        <span>
+          Trang {page.pageNumber} / {pageCount}
+        </span>
+      </footer>
+    </article>
+  );
+}
+
+export function PreviewPane({  mainFile,
+  projectId,
+  filesVersion,
   activePath,
   isActiveBinary,
   assetUrlMap,
   textFilesMap,
+  widthPct,
   onJumpToFile,
+  onJumpToSource,
+  onPatchFile,
+  onCompilePdf,
+  pdfCompileStatus,
 }: PreviewPaneProps) {
   const [activeTab, setActiveTab] = useState<"pdf" | "errors">("pdf");
   const [zoom, setZoom] = useState<number>(80);
+  // Zoom so the A4 page (794px at 100%) fits the scroll container's
+  // visible width, minus the p-6 padding (24px each side). Used by the
+  // "Vừa trang" button and once when the preview first renders, so the
+  // page fills the pane instead of overflowing it at a fixed 80%.
+  const fitZoomToWidth = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const avail = el.clientWidth - 48;
+    if (avail <= 0) return;
+    setZoom(Math.max(40, Math.min(180, Math.floor((avail / 794) * 100))));
+  };
+  // Preview typography (font / size / line spacing). Default = the template
+  // class's own setting (Pagella 11pt, \linespread 1.2) so the preview
+  // matches the compiled PDF; "Chuẩn" switches to the Vietnamese standard
+  // report format (Times New Roman 13pt, 1.5). Changing these re-parses
+  // and re-paginates (the weights scale with the metrics), so the page
+  // breaks follow the new sizes instead of staying stale.
+  const [typography, setTypography] = useState<PreviewTypography>(DEFAULT_TYPOGRAPHY);
+  const [fontFamily, setFontFamily] = useState<"palatino" | "times">("palatino");
+  // "Biên dịch lại" forces a fresh parse + paginate from the current files
+  // (the useMemo below depends on it), for when the preview ever looks
+  // stale after an edit or a size change.
+  const [compileNonce, setCompileNonce] = useState(0);
+  // The preview only re-compiles on an explicit trigger (below) — never
+  // on a keystroke — so typing LaTeX does not re-parse a 68-page
+  // document on every key. This state remembers the file map the preview
+  // was last compiled from; when the live map is a different object,
+  // the preview is stale and the banner offers a re-compile.
+  const [compiledMap, setCompiledMap] = useState(textFilesMap);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const zoomInnerRef = useRef<HTMLDivElement>(null);
+  // Unscaled (layout) size of the zoomed content, measured so the outer
+  // wrapper can reserve the scaled size for the scrollbar. offsetWidth /
+  // offsetHeight ignore the transform, which is exactly the layout size.
+  const [zoomContentSize, setZoomContentSize] = useState({ w: 0, h: 0 });
+  const [mode, setMode] = useState<"view" | "edit">("view");
+  const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
+  const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
+  const [staleNotice, setStaleNotice] = useState<string | null>(null);
+  // Hint shown under a jump-only block (table/cover/math/toc) clicked in
+  // edit mode, so the click visibly does something instead of looking dead.
+  const [notice, setNotice] = useState<{ blockId: string; text: string } | null>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showNotice = (block: PreviewBlock) => {
+    setNotice({ blockId: block.id, text: nonEditableHint(block.kind) });
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setNotice(null), 2500);
+  };
+
+  useEffect(
+    () => () => {
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    },
+    []
+  );
+
+  // Ctrl + lăn chuột trên vùng preview chỉ zoom bản xem trước (40–180%),
+  // không zoom cả trang web: trình duyệt chỉ chặn được zoom khi listener
+  // là non-passive, nên phải gắn bằng addEventListener thay vì onWheel
+  // (React gắn wheel ở root dạng passive, preventDefault sẽ không ăn).
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || activeTab !== "pdf") return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      setZoom((z) =>
+        Math.min(180, Math.max(40, z + (e.deltaY < 0 ? 10 : -10)))
+      );
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [activeTab]);
 
   const handlePreviewClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const anchor = (e.target as HTMLElement).closest('a[href^="#toc-heading-"]');
@@ -48,11 +490,162 @@ export function PreviewPane({
   };
 
   const mainContent = textFilesMap[mainFile] ?? "";
+  const mainContentReady = mainContent ? "ready" : "empty";
 
   const pages = useMemo(() => {
     if (!mainContent) return [];
     return renderLatexPages(mainContent, assetUrlMap, textFilesMap);
-  }, [mainContent, assetUrlMap, textFilesMap]);
+    // Only re-compile on an explicit trigger (compileNonce), a file
+    // switch (mainFile), a project switch (projectId), the new files
+    // arriving (filesVersion), or the main content first arriving
+    // (mainContentReady): typing in the editor must not re-parse the
+    // whole document on every keystroke. The live values are read here
+    // at compile time, so the nonce bump always sees the newest files.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mainFile, compileNonce, projectId, filesVersion, mainContentReady]);
+
+  // Both modes render the source-mapped pages (Task 1): view mode is
+  // read-only with double-click jump, edit mode adds the editors/overlays.
+  // The legacy renderLatexPages output is kept as a fallback if the
+  // structured parser ever produces nothing.
+  const structuredPages = useMemo(() => {
+    if (!mainContent) return [];
+    return renderStructuredPreview(mainFile, mainContent, assetUrlMap, textFilesMap, typography);
+    // Only re-compile on an explicit trigger (compileNonce), a file
+    // switch (mainFile), a project switch (projectId), the new files
+    // arriving (filesVersion), or the main content first arriving
+    // (mainContentReady): typing in the editor must not re-parse the
+    // whole document on every keystroke, and the "Biên dịch lại" button
+    // is the trigger that makes the preview catch up. The live values
+    // are read here at compile time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mainFile, compileNonce, projectId, filesVersion, mainContentReady]);
+
+  const didAutoFitRef = useRef(false);
+  useEffect(() => {
+    if (didAutoFitRef.current || structuredPages.length === 0) return;
+    didAutoFitRef.current = true;
+    fitZoomToWidth();
+  }, [structuredPages.length]);
+
+  // After a compile (or a file switch), remember the file map that was
+  // compiled, so the stale banner below can compare against the live map.
+  // This is the documented "adjust state during render" pattern: when
+  // the compile trigger changes, record the map that is being compiled
+  // from, so the banner clears on the same render the preview updates.
+  const [prevCompileKey, setPrevCompileKey] = useState("");
+  const compileKey = `${projectId ?? ""}#${mainFile}#${compileNonce}#${filesVersion ?? 0}#${mainContentReady}`;
+  if (prevCompileKey !== compileKey) {
+    setPrevCompileKey(compileKey);
+    setCompiledMap(textFilesMap);
+  }
+  const isPreviewStale = textFilesMap !== compiledMap;
+
+  useEffect(() => {
+    const el = zoomInnerRef.current;
+    if (!el) return;
+    const measure = () =>
+      setZoomContentSize((prev) =>
+        prev.w === el.offsetWidth && prev.h === el.offsetHeight
+          ? prev
+          : { w: el.offsetWidth, h: el.offsetHeight }
+      );
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [structuredPages, pages, activeTab]);
+
+  const allStructuredBlocks = useMemo(
+    () => structuredPages.flatMap((p) => p.blocks),
+    [structuredPages]
+  );
+
+  const typographyStyle = useMemo(
+    () =>
+      ({
+        fontSize: `${typography.fontSizePt}pt`,
+        fontFamily:
+          fontFamily === "times"
+            ? "'Times New Roman', Times, serif"
+            : "'Palatino Linotype', 'Book Antiqua', Palatino, 'Times New Roman', Times, serif",
+        "--preview-leading": String(typography.lineSpacing),
+      }) as React.CSSProperties,
+    [typography, fontFamily]
+  );
+
+  // \usepackage{float} lives in the main file's preamble: only then is [H]
+  // a valid figure placement; otherwise the safe default is [htbp].
+  const floatPlacement: "H" | "htbp" = useMemo(
+    () =>
+      /\\usepackage(\[[^\]]*\])?\{[^}]*\bfloat\b[^}]*\}/.test(mainContent)
+        ? "H"
+        : "htbp",
+    [mainContent]
+  );
+
+  const canMove = (block: PreviewBlock): { up: boolean; down: boolean } => {
+    const siblings = allStructuredBlocks.filter(
+      (b) => b.source.file === block.source.file
+    );
+    const idx = siblings.indexOf(block);
+    const prev = siblings[idx - 1];
+    const next = siblings[idx + 1];
+    const movable = (b: PreviewBlock | undefined) =>
+      !!b && b.editable && !HEADING_KINDS.includes(b.kind);
+    return {
+      up: movable(block) && movable(prev),
+      down: movable(block) && movable(next),
+    };
+  };
+
+  const handleJump = (block: PreviewBlock) => {
+    onJumpToSource?.(block.source.file, block.source.startLine);
+  };
+
+  const commitBlockPatch = async (block: PreviewBlock, nextRaw: string) => {
+    const current = textFilesMap[block.source.file];
+    if (current === undefined || !onPatchFile) return;
+    // Every patch goes through patchSourceSlice with the expected raw slice:
+    // if the file changed since this preview was rendered, refuse instead of
+    // cutting the wrong code.
+    const next = patchSourceSlice(current, block.source, block.rawLatex, nextRaw);
+    if (next === null) {
+      setStaleNotice(
+        `Khối ở ${block.source.file}:${block.source.startLine} đã đổi trong editor sau khi preview render — không ghi đè. Hãy bấm lại vào khối để lấy bản mới rồi sửa tiếp.`
+      );
+      return;
+    }
+    setStaleNotice(null);
+    setEditingBlockId(null);
+    await onPatchFile(block.source.file, next);
+    // The file changed: re-compile so the saved edit shows at once.
+    setCompileNonce((n) => n + 1);
+  };
+
+  const handleMoveBlock = async (block: PreviewBlock, dir: "up" | "down") => {
+    const current = textFilesMap[block.source.file];
+    if (current === undefined || !onPatchFile) return;
+    const fileBlocks = allStructuredBlocks.filter(
+      (b) => b.source.file === block.source.file && !b.source.synthetic
+    );
+    const next = moveBlockWithinFile(current, fileBlocks, block.id, dir);
+    if (next === null) return;
+    await onPatchFile(block.source.file, next);
+    setCompileNonce((n) => n + 1);
+  };
+
+  const handleInsertAfter = async (block: PreviewBlock) => {
+    const current = textFilesMap[block.source.file];
+    if (current === undefined || !onPatchFile) return;
+    const next = insertAfterSourceSpan(
+      current,
+      block.source,
+      buildBlockLatex("paragraph", "Đoạn văn mới.")
+    );
+    await onPatchFile(block.source.file, next);
+    setCompileNonce((n) => n + 1);
+  };
 
   const diagnostics = useMemo(() => {
     const assetPaths = new Set(Object.keys(assetUrlMap));
@@ -68,13 +661,17 @@ export function PreviewPane({
     : false;
 
   return (
-    <section className="w-[45%] min-w-[360px] print:w-full print:border-0 bg-[#181a22] border-l border-white/8 flex flex-col h-full shrink-0">
-      <div className="print:hidden h-9 px-3 bg-[#101218] border-b border-white/8 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-1 min-w-0">
+    <section
+      style={widthPct !== undefined ? { width: `${widthPct}%` } : undefined}
+      className="w-[45%] min-w-[360px] print:w-full print:border-0 print:h-auto print:overflow-visible bg-[#181a22] border-l border-white/8 flex flex-col h-full shrink-0"
+    >
+      <div className="print:hidden bg-[#101218] border-b border-white/8 shrink-0">
+        <div className="h-9 px-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => setActiveTab("pdf")}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition min-w-0 ${
               activeTab === "pdf"
                 ? "bg-indigo-500/15 text-indigo-200 border border-indigo-400/30"
                 : "text-zinc-400 hover:text-zinc-200 hover:bg-white/5 border border-transparent"
@@ -82,7 +679,7 @@ export function PreviewPane({
           >
             <FileText className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
             <span className="truncate">
-              {mainFile} ({pages.length} trang)
+              {mainFile} ({structuredPages.length > 0 ? structuredPages.length : pages.length} trang)
             </span>
           </button>
 
@@ -108,32 +705,81 @@ export function PreviewPane({
 
         <div className="flex items-center gap-1.5 shrink-0">
           {activeTab === "pdf" && (
-            <div className="inline-flex items-center bg-white/5 border border-white/10 rounded-md px-1 py-0.5 text-[11px] text-zinc-200">
+            <>
+              <div className="inline-flex items-center bg-white/5 border border-white/10 rounded-md p-0.5 text-[11px] text-zinc-200">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotice(null);
+                    setMode("view");
+                  }}
+                  title="Chế độ Xem — double-click nhảy tới dòng code"
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded ${
+                    mode === "view" ? "bg-white/15 text-white" : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  Xem
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotice(null);
+                    setMode("edit");
+                  }}
+                  title="Chế độ Chỉnh sửa — bấm vào khối để sửa như Word, kéo ảnh để đổi cỡ"
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded ${
+                    mode === "edit" ? "bg-[#642b33] text-white" : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  Sửa
+                </button>
+              </div>
+              <div className="inline-flex items-center bg-white/5 border border-white/10 rounded-md px-1 py-0.5 text-[11px] text-zinc-200">
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(40, z - 10))}
+                  title="Thu nhỏ"
+                  className="p-0.5 hover:text-white"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom(100)}
+                  title="Đặt về 100% A4"
+                  className="px-1.5 font-mono text-[11px] hover:text-white"
+                >
+                  {zoom}%
+                </button>
+                <button
+                  type="button"
+                  onClick={fitZoomToWidth}
+                  title="Vừa trang — chỉnh cỡ để cả trang A4 vừa khung xem, không phải cuộn ngang"
+                  className="px-1.5 text-[11px] hover:text-white"
+                >
+                  Vừa trang
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(180, z + 10))}
+                  title="Phóng to"
+                  className="p-0.5 hover:text-white"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.max(40, z - 10))}
-                title="Thu nhỏ"
-                className="p-0.5 hover:text-white"
+                onClick={() => setCompileNonce((n) => n + 1)}
+                title="Biên dịch lại preview từ file LaTeX hiện tại (tính lại ngắt trang)"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-indigo-200 transition shrink-0"
               >
-                <ZoomOut className="w-3.5 h-3.5" />
+                <RefreshCw className="w-3 h-3" />
+                Biên dịch lại
               </button>
-              <button
-                type="button"
-                onClick={() => setZoom(100)}
-                title="Đặt về 100% A4"
-                className="px-1.5 font-mono text-[11px] hover:text-white"
-              >
-                {zoom}%
-              </button>
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.min(180, z + 10))}
-                title="Phóng to"
-                className="p-0.5 hover:text-white"
-              >
-                <ZoomIn className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            </>
           )}
 
           <button
@@ -145,13 +791,119 @@ export function PreviewPane({
             <Printer className="w-3 h-3 text-indigo-300" />
             <span className="hidden sm:inline">In / Lưu PDF</span>
           </button>
+
+          {onCompilePdf && (
+            <button
+              type="button"
+              onClick={onCompilePdf}
+              disabled={pdfCompileStatus?.state === "compiling"}
+              title="Biên dịch PDF thật bằng engine TeX (WASM) — lần đầu tải engine ~125 MB, các lần sau dùng cache"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-emerald-200 transition shrink-0 disabled:opacity-50"
+            >
+              <FileDown className="w-3 h-3" />
+              <span className="hidden sm:inline">
+                {pdfCompileStatus?.state === "compiling"
+                  ? "Đang biên dịch…"
+                  : "Biên dịch PDF thật"}
+              </span>
+            </button>
+          )}
         </div>
+        {pdfCompileStatus && pdfCompileStatus.state !== "idle" && (
+          <div
+            className={`px-3 py-1 text-[11px] border-t ${
+              pdfCompileStatus.state === "error"
+                ? "text-red-300 border-red-400/20 bg-red-500/10"
+                : pdfCompileStatus.state === "done"
+                  ? "text-emerald-300 border-emerald-400/20 bg-emerald-500/10"
+                  : "text-zinc-300 border-white/10 bg-white/5"
+            }`}
+          >
+            {pdfCompileStatus.message}
+          </div>
+        )}
+      </div>
+
+        {activeTab === "pdf" && (
+          <div className="h-8 px-3 flex items-center gap-2 border-t border-white/5 text-[11px] text-zinc-400">
+            <span className="shrink-0">Kiểu chữ:</span>
+              {/* Typography: font / size / line spacing, per the standard
+                  report format. Changing these re-parses + re-paginates
+                  with rescaled weights, so the page breaks follow the
+                  new sizes. "Chuẩn" = Times New Roman 13pt / 1.5. */}
+              <div className="inline-flex items-center gap-1 bg-white/5 border border-white/10 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-200">
+                <select
+                  value={fontFamily}
+                  onChange={(e) => { setFontFamily(e.target.value as "palatino" | "times"); setCompileNonce((n) => n + 1); }}
+                  title="Phông chữ"
+                  className="bg-transparent outline-none text-[11px] [&>option]:text-zinc-900"
+                >
+                  <option value="palatino">Pagella</option>
+                  <option value="times">Times New Roman</option>
+                </select>
+                <select
+                  value={typography.fontSizePt}
+                  onChange={(e) => {
+                    setTypography((t) => ({ ...t, fontSizePt: Number(e.target.value) }));
+                    setCompileNonce((n) => n + 1);
+                  }}
+                  title="Cỡ chữ"
+                  className="bg-transparent outline-none text-[11px] [&>option]:text-zinc-900"
+                >
+                  {[11, 12, 13, 14].map((pt) => (
+                    <option key={pt} value={pt}>
+                      {pt}pt
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={typography.lineSpacing}
+                  onChange={(e) => {
+                    setTypography((t) => ({ ...t, lineSpacing: Number(e.target.value) }));
+                    setCompileNonce((n) => n + 1);
+                  }}
+                  title="Giãn dòng"
+                  className="bg-transparent outline-none text-[11px] [&>option]:text-zinc-900"
+                >
+                  {[1.0, 1.2, 1.5, 2.0].map((sp) => (
+                    <option key={sp} value={sp}>
+                      {sp}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTypography(STANDARD_TYPOGRAPHY);
+                    setFontFamily("times");
+                    setCompileNonce((n) => n + 1);
+                  }}
+                  title="Đặt theo chuẩn báo cáo: Times New Roman 13pt, giãn dòng 1.5"
+                  className="px-1.5 py-0.5 rounded hover:bg-white/10 text-indigo-300"
+                >
+                  Chuẩn
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTypography(DEFAULT_TYPOGRAPHY);
+                    setFontFamily("palatino");
+                    setCompileNonce((n) => n + 1);
+                  }}
+                  title="Đặt theo mẫu: Pagella 11pt, giãn dòng 1.2 (khớp file PDF biên dịch)"
+                  className="px-1.5 py-0.5 rounded hover:bg-white/10 text-zinc-300"
+                >
+                  Theo mẫu
+                </button>
+              </div>
+          </div>
+        )}
       </div>
 
       <div
         ref={scrollRef}
         onClick={handlePreviewClick}
-        className="flex-1 overflow-auto p-6 print:p-0 bg-[#181a22] print:bg-white"
+        className="flex-1 overflow-auto print:overflow-visible print:h-auto p-6 print:p-0 bg-[#181a22] print:bg-white"
       >
         {activeTab === "errors" ? (
           <div className="max-w-2xl mx-auto space-y-2">
@@ -212,32 +964,106 @@ export function PreviewPane({
               </p>
             )}
           </div>
-        ) : pages.length === 0 ? (
+        ) : structuredPages.length === 0 && pages.length === 0 ? (
           <div className="h-full flex items-center justify-center text-xs text-zinc-500">
             Chưa có nội dung trong {mainFile}.
           </div>
         ) : (
           <div
-            style={{ zoom: `${zoom}%` }}
-            className="space-y-6 print:space-y-0 min-w-[794px] w-fit mx-auto"
+            className="preview-zoom-outer w-fit mx-auto print:w-auto print:h-auto"
+            style={
+              zoomContentSize.h > 0
+                ? {
+                    width: Math.ceil((zoomContentSize.w * zoom) / 100),
+                    height: Math.ceil((zoomContentSize.h * zoom) / 100),
+                  }
+                : undefined
+            }
           >
-            {pages.map((pageHtml, idx) => (
-              <article
-                key={idx}
-                className="bg-white text-zinc-900 rounded-sm shadow-2xl print:shadow-none px-12 py-12 w-[794px] min-w-[794px] min-h-[1123px] shrink-0 font-['Times_New_Roman',Times,serif] flex flex-col justify-between print:break-after-page overflow-hidden"
-              >
-                <div
-                  className="prose prose-sm max-w-none"
-                  dangerouslySetInnerHTML={{ __html: pageHtml }}
+          <div
+            ref={zoomInnerRef}
+            style={{
+              transform: `scale(${zoom / 100})`,
+              transformOrigin: "top left",
+            }}
+            className="preview-zoom space-y-6 print:space-y-0 min-w-[794px] w-fit"
+            onClick={() => {
+              setSelectedBlockId(null);
+            }}
+          >
+            {staleNotice && (
+              <div className="print:hidden sticky top-0 z-20 flex items-start gap-2 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-xs text-amber-100">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
+                <span className="flex-1">{staleNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setStaleNotice(null)}
+                  className="shrink-0 rounded px-1.5 py-0.5 hover:bg-white/10"
+                >
+                  Đóng
+                </button>
+              </div>
+            )}
+            {isPreviewStale && !staleNotice && (
+              <div className="print:hidden sticky top-0 z-20 flex items-center gap-2 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 py-2 text-xs text-sky-100">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-sky-300" />
+                <span className="flex-1">
+                  File LaTeX đã đổi — preview đang hiển thị bản trước khi sửa.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCompileNonce((n) => n + 1)}
+                  className="shrink-0 rounded bg-sky-500 px-2 py-0.5 font-medium text-white hover:bg-sky-400"
+                >
+                  Biên dịch lại
+                </button>
+              </div>
+            )}
+            {structuredPages.length > 0 ? (
+              structuredPages.map((page) => (
+                <StructuredPageView
+                  key={page.pageNumber}
+                  page={page}
+                  pageCount={structuredPages.length}
+                  selectedBlockId={selectedBlockId}
+                  editingBlockId={editingBlockId}
+                  floatPlacement={floatPlacement}
+                  readOnly={mode === "view"}
+                  notice={notice}
+                  canMove={canMove}
+                  onSelect={(block) => {
+                    setNotice(null);
+                    setSelectedBlockId(block.id);
+                    setEditingBlockId(null);
+                  }}
+                  onEdit={(block) => {
+                    setNotice(null);
+                    setEditingBlockId(block.id);
+                    setSelectedBlockId(block.id);
+                  }}
+                  onJump={handleJump}
+                  onPatch={commitBlockPatch}
+                  onMove={handleMoveBlock}
+                  onCancelEdit={() => setEditingBlockId(null)}
+                  onNotice={showNotice}
+                  onInsertAfter={handleInsertAfter}
+                  style={typographyStyle}
                 />
-                <footer className="pt-8 mt-8 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-400 font-sans">
-                  <span>{mainFile}</span>
-                  <span>
-                    Trang {idx + 1} / {pages.length}
-                  </span>
-                </footer>
-              </article>
-            ))}
+              ))
+            ) : (
+              // Fallback: structured parser produced nothing (should not
+              // happen) — keep showing the legacy rendering.
+              pages.map((pageHtml, idx) => (
+                <PreviewPageView
+                  key={idx}
+                  pageHtml={pageHtml}
+                  pageNumber={idx + 1}
+                  pageCount={pages.length}
+                  style={typographyStyle}
+                />
+              ))
+            )}
+          </div>
           </div>
         )}
       </div>

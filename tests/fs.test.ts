@@ -10,6 +10,7 @@ import {
   deleteFileOrFolder,
   exportProjectZip,
   importTemplateZip,
+  stripUnusedBabelPortuguese,
 } from "@/lib/fs";
 import { getBuiltinLatexTemplate } from "@/lib/presets/latex-template";
 
@@ -77,6 +78,33 @@ describe("Virtual File System & IndexedDB", () => {
     expect(await loaded.file("main.tex")?.async("string")).toBe("\\begin{document}Hi\\end{document}");
     const extractedPng = await loaded.file("Figures/fig-01.png")?.async("uint8array");
     expect(Array.from(extractedPng ?? [])).toEqual(Array.from(pngBytes));
+  });
+
+  it("strips the unused portuguese babel option when exporting a stale .cls", async () => {
+    // A template imported before the babel cleanup existed keeps
+    // ",portuguese" in the saved project; export is the backstop.
+    const projectId = await createProject(
+      "Stale Cls",
+      [
+        { path: "main.tex", type: "text", content: "\\begin{document}Hi\\end{document}" },
+        {
+          path: "IPLeiriaThesis.cls",
+          type: "text",
+          content: "\\RequirePackage[main=english,portuguese]{babel}",
+        },
+      ],
+      "main.tex"
+    );
+
+    const zipBlob = await exportProjectZip(projectId);
+    const loaded = await JSZip.loadAsync(await zipBlob.arrayBuffer());
+
+    expect(await loaded.file("IPLeiriaThesis.cls")?.async("string")).toBe(
+      "\\RequirePackage[main=english]{babel}"
+    );
+    expect(stripUnusedBabelPortuguese("\\RequirePackage[main=english,portuguese]{babel}")).toBe(
+      "\\RequirePackage[main=english]{babel}"
+    );
   });
 
   it("imports a template zip, strips common root folder, and detects mainFile", async () => {

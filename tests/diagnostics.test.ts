@@ -40,4 +40,21 @@ describe("LaTeX project diagnostics", () => {
     expect(diags.some((d) => d.file === "Chapters/02-Broken.tex" && d.message.includes("not-found.png"))).toBe(true);
     expect(diags.some((d) => d.file === "Chapters/02-Broken.tex" && d.message.includes("ngoặc nhọn"))).toBe(true);
   });
+
+  it("warns when the same chapter title appears in two files (TOC duplicated as chapters)", () => {
+    const files: Record<string, string> = {
+      "TopicDetail.tex": `
+\\begin{document}
+\\include{Chapters/01-Part1}
+\\include{Chapters/02-Part1Dup}
+\\end{document}
+`,
+      "Chapters/01-Part1.tex": "\\chapter{GIAI ĐOẠN LẬP KẾ HOẠCH}\nNội dung.\n",
+      "Chapters/02-Part1Dup.tex": "\\chapter{GIAI ĐOẠN LẬP KẾ HOẠCH}\nNội dung trùng.\n",
+    };
+    const diags = analyzeLatexProject("TopicDetail.tex", files, new Set());
+    expect(
+      diags.some((d) => d.severity === "warning" && d.message.includes("giai đoạn lập kế hoạch"))
+    ).toBe(true);
+  });
 });

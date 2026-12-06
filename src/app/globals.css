@@ -24,3 +24,28 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+@media print {
+  /* Nút "In / Lưu PDF": bản xem trước luôn in ở 100% A4, bất kể zoom
+   * trên màn hình đang để bao nhiêu. transform: scale bị tắt hẳn khi
+   * in, và khung ngoài (đặt kích thước theo tỉ lệ zoom) trở về tự
+   * động để mỗi trang A4 in đúng 1 trang giấy. */
+  .preview-zoom {
+    transform: none !important;
+  }
+  .preview-zoom-outer {
+    width: auto !important;
+    height: auto !important;
+  }
+}
+
+/* Khổ giấy khi in / lưu PDF: không khai báo thì trình duyệt in theo khổ
+ * mặc định của máy in — bản in của cậu ra Letter 612x792pt (132 trang)
+ * thay vì A4, mỗi trang A4 của preview bị chẻ làm đôi. Khai A4 + lề 0
+ * thì mỗi trang preview (794x1123px = 210x297mm) in đúng 1 trang A4,
+ * và Chrome cũng tự tắt header/footer mặc định của nó (ngày giờ, tiêu
+ * đề, URL, số trang) vì không còn lề để in chúng. */
+@page {
+  size: A4;
+  margin: 0;
+}

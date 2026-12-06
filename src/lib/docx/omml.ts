@@ -175,6 +175,69 @@ function convertNode(node: Node): string {
       return `\\begin{bmatrix} ${rows} \\end{bmatrix}`;
     }
 
+    // P1 audit — the nodes real documents use that were missing:
+    case "eqArr": {
+      // A multi-line aligned system (hệ phương trình): each <e> is a row.
+      const rows = children
+        .filter((c) => localName(c) === "e")
+        .map(convertNode);
+      if (rows.length === 0) return children.map(convertNode).join("");
+      return `\\begin{aligned} ${rows.join(" \\\\ ")} \\end{aligned}`;
+    }
+
+    case "acc": {
+      // An accent over a base (dấu mũ / vector / gạch ngang trên đầu).
+      // accPr/chr gives the accent character; map the common ones.
+      const accPr = findChild(node, "accPr");
+      const chrEl = accPr ? findChild(accPr, "chr") : undefined;
+      const chr = chrEl?.getAttribute("m:val") ?? chrEl?.getAttribute("val") ?? "";
+      const e = findChild(node, "e");
+      const base = e ? convertNode(e) : "";
+      const accent: Record<string, string> = {
+        "^": "\\hat",
+        "\u0302": "\\hat",
+        "ˆ": "\\hat",
+        "→": "\\vec",
+        "¯": "\\bar",
+        "ˉ": "\\bar",
+        "˙": "\\dot",
+        "¨": "\\ddot",
+        "~": "\\tilde",
+        "\u02dc": "\\tilde",
+        "ˇ": "\\check",
+        "˘": "\\breve",
+      };
+      const cmd = accent[chr] ?? "\\hat";
+      return `${cmd}{${base}}`;
+    }
+
+    case "func": {
+      // A named function (sin, cos, log...): fName is the name, e the
+      // argument. Standard names become \sin etc.; anything else becomes
+      // \operatorname{...} so it still typesets upright.
+      const fName = findChild(node, "fName");
+      const e = findChild(node, "e");
+      const name = (fName ? convertNode(fName) : "").trim();
+      const arg = e ? convertNode(e) : "";
+      const std = ["sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "log", "ln", "exp", "lim", "min", "max", "sup", "inf", "arg", "deg", "det", "gcd", "Pr"];
+      const cmd = std.includes(name) ? `\\${name}` : `\\operatorname{${name || "f"}}`;
+      return `${cmd}{${arg}}`;
+    }
+
+    case "limLow": {
+      // A limit below the base (e.g. lim with x→0 underneath).
+      const e = findChild(node, "e");
+      const lim = findChild(node, "lim");
+      return `\\underset{${lim ? convertNode(lim) : ""}}{${e ? convertNode(e) : ""}}`;
+    }
+
+    case "limUpp": {
+      // A limit above the base.
+      const e = findChild(node, "e");
+      const lim = findChild(node, "lim");
+      return `\\overset{${lim ? convertNode(lim) : ""}}{${e ? convertNode(e) : ""}}`;
+    }
+
     default:
       return children.map(convertNode).join("");
   }

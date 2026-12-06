@@ -1,13 +1,15 @@
 "use client";
 
 import React, { useState } from "react";
-import { FileUp, Merge, X, Sparkles, AlertTriangle } from "lucide-react";
-import { parseDocx, type ParsedDocx } from "@/lib/docx/parser";
+import { FileUp, Merge, X, Sparkles, AlertTriangle, ChevronDown, ChevronRight } from "lucide-react";
+import { parseDocx, buildSectionsFromBlocks, type ParsedDocx, type DocxCoverMetadata, type RawDocxBlock } from "@/lib/docx/parser";
 import {
   applySplitPlan,
-  buildSplitPlan,
+  buildSmartSplitPlan,
   DEFAULT_VARIABLES,
+  type MissingTemplateSlot,
   type SplitSectionItem,
+  type TemplateInspection,
   type VariablesData,
 } from "@/lib/splitter";
 import type { TemplateRecord, VirtualFileInput } from "@/lib/types";
@@ -25,6 +27,28 @@ interface ImportDocxModalProps {
   }) => Promise<void>;
 }
 
+type LeftFilter = "headers" | "short" | "all";
+type RightPaneOverride = Partial<
+  Pick<SplitSectionItem, "included" | "targetPath" | "kind">
+>;
+
+/** Stable key for a split item across re-splits (its first raw block). */
+function rightPaneKey(item: SplitSectionItem): string {
+  return item.startBlockIndex !== undefined
+    ? `b${item.startBlockIndex}`
+    : item.id;
+}
+
+/** Effective heading level of a raw paragraph block (override wins). */
+function effectiveLevel(
+  block: Extract<RawDocxBlock, { type: "paragraph" }>,
+  headingOverrides: Record<number, 0 | 1 | 2 | 3>
+): 0 | 1 | 2 | 3 {
+  const ov = headingOverrides[block.blockIndex];
+  if (ov !== undefined) return ov;
+  return block.confidence === "certain" ? block.suggestedLevel : 0;
+}
+
 export function ImportDocxModal({
   open,
   templates,
@@ -38,14 +62,89 @@ export function ImportDocxModal({
   const [projectName, setProjectName] = useState<string>("Báo cáo mới");
   const [parsed, setParsed] = useState<ParsedDocx | null>(null);
   const [splitItems, setSplitItems] = useState<SplitSectionItem[]>([]);
+  const [missingSlots, setMissingSlots] = useState<MissingTemplateSlot[]>([]);
+  const [inspection, setInspection] = useState<TemplateInspection | undefined>(
+    undefined
+  );
+  const [headingOverrides, setHeadingOverrides] = useState<
+    Record<number, 0 | 1 | 2 | 3>
+  >({});
+  const [rightPaneOverrides, setRightPaneOverrides] = useState<
+    Record<string, RightPaneOverride>
+  >({});
   const [variables, setVariables] = useState<VariablesData>(DEFAULT_VARIABLES);
+  const [dirtyVarFields, setDirtyVarFields] = useState<Record<string, boolean>>(
+    {}
+  );
   const [activeTab, setActiveTab] = useState<"sections" | "variables">("sections");
+  const [leftFilter, setLeftFilter] = useState<LeftFilter>("headers");
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [standaloneMode, setStandaloneMode] = useState<"auto" | "report" | "article">(
+    "auto"
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (!open) return null;
 
   const chosenTemplate = templates.find((t) => t.id === selectedTemplateId);
+
+  /** Cover metadata -> Variables form, skipping fields the user edited. */
+  const applyMetadata = (
+    v: VariablesData,
+    m: DocxCoverMetadata,
+    dirty: Record<string, boolean>
+  ): VariablesData => {
+    const next = { ...v };
+    if (m.title && !dirty.title) next.title = m.title;
+    if (m.subtitle && !dirty.subtitle) next.subtitle = m.subtitle;
+    if (m.authors?.length && !dirty.authors) next.authors = m.authors;
+    if (m.supervisor && !dirty.supervisor) next.supervisor = m.supervisor;
+    if (m.course && !dirty.course) next.course = m.course;
+    if (m.degree && !dirty.degree) next.degree = m.degree;
+    if (m.date && !dirty.date) next.date = m.date;
+    if (m.departmentLine && !dirty.department) {
+      const numMatch = m.departmentLine.match(/(\d+)\s*$/);
+      if (numMatch && !next.department.endsWith(numMatch[1])) {
+        next.department = `${next.department} ${numMatch[1]}`;
+      }
+    }
+    return next;
+  };
+
+  const applyRightPaneOverrides = (
+    items: SplitSectionItem[],
+    overrides: Record<string, RightPaneOverride>
+  ): SplitSectionItem[] =>
+    items.map((item) => {
+      const ov = overrides[rightPaneKey(item)];
+      return ov ? { ...item, ...ov } : item;
+    });
+
+  /**
+   * Re-partition from heading overrides and rebuild the split plan, keeping
+   * right-pane customizations (keyed by startBlockIndex) and refreshing
+   * cover variables the user has not edited. Pure in-memory work: the
+   * .docx ZIP is never re-read.
+   */
+  const recomputeFromOverrides = (
+    nextHeadingOverrides: Record<number, 0 | 1 | 2 | 3>,
+    nextTemplate: TemplateRecord | undefined,
+    nextRightOverrides: Record<string, RightPaneOverride> = rightPaneOverrides
+  ) => {
+    if (!parsed) return;
+    const { sections, metadata } = buildSectionsFromBlocks(
+      parsed.rawBlocks,
+      nextHeadingOverrides
+    );
+    if (metadata) {
+      setVariables((v) => applyMetadata(v, metadata, dirtyVarFields));
+    }
+    const plan = buildSmartSplitPlan({ ...parsed, sections }, nextTemplate);
+    setSplitItems(applyRightPaneOverrides(plan.items, nextRightOverrides));
+    setMissingSlots(plan.missingSlots);
+    setInspection(plan.inspection);
+  };
 
   const handleFileSelected = async (file: File) => {
     setError(null);
@@ -55,7 +154,21 @@ export function ImportDocxModal({
       const result = await parseDocx(buffer);
       setParsed(result);
       setProjectName(file.name.replace(/\.docx$/i, "") || "Báo cáo mới");
-      setSplitItems(buildSplitPlan(result, chosenTemplate));
+      setHeadingOverrides({});
+      setRightPaneOverrides({});
+      setSelectedItemId(null);
+      setStandaloneMode("auto");
+      const plan = buildSmartSplitPlan(result, chosenTemplate);
+      setSplitItems(plan.items);
+      setMissingSlots(plan.missingSlots);
+      setInspection(plan.inspection);
+      // Pre-fill the cover form from the Word cover page when the document
+      // has one (title, author + student ID, supervisor, course, class).
+      // Everything stays editable — this only replaces the placeholders.
+      if (result.metadata) {
+        setVariables((v) => applyMetadata(v, result.metadata!, {}));
+      }
+      setDirtyVarFields({});
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Không thể đọc file .docx này."
@@ -69,23 +182,42 @@ export function ImportDocxModal({
     setSelectedTemplateId(nextTplId);
     if (parsed) {
       const tpl = templates.find((t) => t.id === nextTplId);
-      setSplitItems(buildSplitPlan(parsed, tpl));
+      recomputeFromOverrides(headingOverrides, tpl);
     }
   };
 
-  const handleMergeWithPrevious = (index: number) => {
-    if (index <= 0) return;
-    setSplitItems((prev) => {
-      const copy = [...prev];
-      const target = copy[index - 1];
-      const current = copy[index];
-      copy[index - 1] = {
-        ...target,
-        latexContent: `${target.latexContent.trimEnd()}\n\n${current.latexContent}`,
-      };
-      copy.splice(index, 1);
-      return copy;
-    });
+  const handleHeadingLevel = (
+    blockIndex: number,
+    level: 0 | 1 | 2 | 3
+  ) => {
+    const next = { ...headingOverrides, [blockIndex]: level };
+    setHeadingOverrides(next);
+    recomputeFromOverrides(next, chosenTemplate);
+  };
+
+  const handleRightPaneChange = (
+    item: SplitSectionItem,
+    patch: RightPaneOverride
+  ) => {
+    const key = rightPaneKey(item);
+    const next = {
+      ...rightPaneOverrides,
+      [key]: { ...(rightPaneOverrides[key] ?? {}), ...patch },
+    };
+    setRightPaneOverrides(next);
+    setSplitItems((prev) =>
+      prev.map((it) => (it.id === item.id ? { ...it, ...patch } : it))
+    );
+  };
+
+  /** "Gộp lên": demote the section's heading paragraph back to body text. */
+  const handleMergeWithPrevious = (item: SplitSectionItem) => {
+    if (item.startBlockIndex === undefined) return;
+    handleHeadingLevel(item.startBlockIndex, 0);
+  };
+
+  const markVarDirty = (field: keyof VariablesData) => {
+    setDirtyVarFields((d) => ({ ...d, [field]: true }));
   };
 
   const handleConfirm = async () => {
@@ -96,7 +228,8 @@ export function ImportDocxModal({
         splitItems,
         parsed.media,
         variables,
-        chosenTemplate
+        chosenTemplate,
+        { missingSlots, standaloneMode, inspection }
       );
       await onConfirmImport({
         projectName: projectName.trim() || "Báo cáo mới",
@@ -106,6 +239,10 @@ export function ImportDocxModal({
       });
       setParsed(null);
       setSplitItems([]);
+      setMissingSlots([]);
+      setInspection(undefined);
+      setHeadingOverrides({});
+      setRightPaneOverrides({});
       onClose();
     } catch (err) {
       setError(
@@ -116,9 +253,33 @@ export function ImportDocxModal({
     }
   };
 
+  const paragraphBlocks = (parsed?.rawBlocks ?? []).filter(
+    (b): b is Extract<RawDocxBlock, { type: "paragraph" }> =>
+      b.type === "paragraph"
+  );
+  const leftRows = paragraphBlocks.filter((b) => {
+    if (leftFilter === "headers") {
+      return (
+        b.confidence !== "none" || headingOverrides[b.blockIndex] !== undefined
+      );
+    }
+    if (leftFilter === "short") {
+      return b.plainText.trim().length > 0 && b.plainText.trim().length <= 100;
+    }
+    return true;
+  });
+  const isFlatStandalone =
+    !chosenTemplate &&
+    splitItems.length === 1 &&
+    splitItems[0].title === "Phần mở đầu";
+
   return (
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-zinc-900 border border-zinc-700 rounded-xl w-full max-w-4xl max-h-[90vh] flex flex-col text-zinc-100 shadow-2xl">
+      <div
+        className={`bg-zinc-900 border border-zinc-700 rounded-xl w-full ${
+          parsed && activeTab === "sections" ? "max-w-6xl" : "max-w-4xl"
+        } max-h-[90vh] flex flex-col text-zinc-100 shadow-2xl`}
+      >
         <div className="px-5 py-3.5 border-b border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-indigo-400" />
@@ -226,55 +387,232 @@ export function ImportDocxModal({
               </div>
 
               {activeTab === "sections" ? (
-                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                  {splitItems.map((item, idx) => (
-                    <div
-                      key={item.id}
-                      className="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-zinc-950 border border-zinc-800 rounded-md px-3 py-2 text-xs"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={item.included}
-                        onChange={(e) =>
-                          setSplitItems((prev) =>
-                            prev.map((it, i) =>
-                              i === idx ? { ...it, included: e.target.checked } : it
-                            )
-                          )
-                        }
-                        className="accent-indigo-500"
-                      />
-                      <span className="font-medium text-zinc-200 min-w-[140px] max-w-[200px] truncate">
-                        {item.title}
-                      </span>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 uppercase">
-                        {item.kind}
-                      </span>
-                      <input
-                        type="text"
-                        value={item.targetPath}
-                        onChange={(e) =>
-                          setSplitItems((prev) =>
-                            prev.map((it, i) =>
-                              i === idx ? { ...it, targetPath: e.target.value } : it
-                            )
-                          )
-                        }
-                        className="flex-1 min-w-[180px] bg-zinc-900 border border-zinc-700 rounded px-2 py-1 font-mono text-[11px] text-sky-300"
-                      />
-                      {idx > 0 && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  {/* Left pane — Word paragraph outline & header picker */}
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-1">
+                      {(
+                        [
+                          ["headers", "Headers & Nghi ngờ"],
+                          ["short", "Dòng ngắn (≤100)"],
+                          ["all", "Tất cả đoạn"],
+                        ] as Array<[LeftFilter, string]>
+                      ).map(([key, label]) => (
                         <button
+                          key={key}
                           type="button"
-                          onClick={() => handleMergeWithPrevious(idx)}
-                          title="Gộp vào phần ngay phía trên"
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px]"
+                          onClick={() => setLeftFilter(key)}
+                          className={`px-2 py-1 rounded text-[11px] font-medium ${
+                            leftFilter === key
+                              ? "bg-indigo-600 text-white"
+                              : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                          }`}
                         >
-                          <Merge className="w-3 h-3" />
-                          Gộp lên
+                          {label}
                         </button>
-                      )}
+                      ))}
+                      <span className="ml-auto text-[11px] text-zinc-500 self-center">
+                        {leftRows.length} đoạn
+                      </span>
                     </div>
-                  ))}
+                    <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
+                      {leftRows.length === 0 && (
+                        <p className="text-[11px] text-zinc-500 px-1 py-2">
+                          Không có đoạn nào khớp bộ lọc này.
+                        </p>
+                      )}
+                      {leftRows.map((b) => {
+                        const level = effectiveLevel(b, headingOverrides);
+                        const snippet =
+                          b.plainText.trim().length > 120
+                            ? `${b.plainText.trim().slice(0, 120)}…`
+                            : b.plainText.trim();
+                        // The split section this paragraph starts (if any):
+                        // show where it goes so the tree and the LaTeX
+                        // structure read as one thing instead of two
+                        // disconnected panes.
+                        const section = splitItems.find(
+                          (it) => it.startBlockIndex === b.blockIndex
+                        );
+                        return (
+                          <div
+                            key={b.blockIndex}
+                            className={`bg-zinc-950 border border-zinc-800 rounded-md px-2.5 py-2 text-xs ${
+                              section && !section.included ? "opacity-60" : ""
+                            }`}
+                          >
+                            <div className="text-zinc-200 leading-snug break-words">
+                              {snippet || <span className="text-zinc-600">(đoạn trống)</span>}
+                            </div>
+                            {section && (
+                              <div className="mt-1 font-mono text-[10px] text-sky-400/90 truncate">
+                                → {section.targetPath}
+                                {!section.included ? " · bỏ chọn" : ""}
+                              </div>
+                            )}
+                            <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                              {b.confidence === "certain" && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-900/60 text-emerald-300">
+                                  Heading {b.suggestedLevel}
+                                </span>
+                              )}
+                              {b.confidence === "suspect" && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-900/60 text-amber-300">
+                                  Nghi ngờ
+                                </span>
+                              )}
+                              {b.reasons.map((r) => (
+                                <span
+                                  key={r}
+                                  className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400"
+                                >
+                                  {r}
+                                </span>
+                              ))}
+                              <span className="ml-auto inline-flex gap-0.5">
+                                {([1, 2, 3, 0] as const).map((lv) => (
+                                  <button
+                                    key={lv}
+                                    type="button"
+                                    title={
+                                      lv === 0
+                                        ? "Để là đoạn thường"
+                                        : `Đặt làm Heading ${lv}`
+                                    }
+                                    onClick={() => handleHeadingLevel(b.blockIndex, lv)}
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                                      level === lv
+                                        ? "bg-indigo-600 text-white"
+                                        : "bg-zinc-800 text-zinc-400 hover:bg-zinc-700"
+                                    }`}
+                                  >
+                                    {lv === 0 ? "Thường" : `H${lv}`}
+                                  </button>
+                                ))}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Right pane — LaTeX output structure & template mapping */}
+                  <div className="space-y-2">
+                    <div className="text-[11px] text-zinc-500 px-1">
+                      Cấu trúc LaTeX sẽ xuất ({splitItems.length} phần)
+                    </div>
+                    <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
+                      {splitItems.map((item, idx) => {
+                        const expanded = selectedItemId === item.id;
+                        return (
+                          <div
+                            key={item.id}
+                            className="bg-zinc-950 border border-zinc-800 rounded-md px-3 py-2 text-xs"
+                          >
+                            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={item.included}
+                                onChange={(e) =>
+                                  handleRightPaneChange(item, {
+                                    included: e.target.checked,
+                                  })
+                                }
+                                className="accent-indigo-500"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedItemId(expanded ? null : item.id)
+                                }
+                                className="flex items-center gap-1 font-medium text-zinc-200 min-w-0 text-left"
+                              >
+                                {expanded ? (
+                                  <ChevronDown className="w-3 h-3 shrink-0" />
+                                ) : (
+                                  <ChevronRight className="w-3 h-3 shrink-0" />
+                                )}
+                                <span className="truncate max-w-[180px]">
+                                  {item.title}
+                                </span>
+                              </button>
+                              <select
+                                value={item.kind}
+                                onChange={(e) =>
+                                  handleRightPaneChange(item, {
+                                    kind: e.target.value as SplitSectionItem["kind"],
+                                  })
+                                }
+                                className="text-[10px] px-1 py-0.5 rounded bg-zinc-800 text-zinc-300 uppercase"
+                              >
+                                {["chapter", "matter", "abstract", "appendix", "bibliography", "acronyms"].map(
+                                  (k) => (
+                                    <option key={k} value={k}>
+                                      {k}
+                                    </option>
+                                  )
+                                )}
+                              </select>
+                              {idx > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleMergeWithPrevious(item)}
+                                  title="Gộp vào phần ngay phía trên"
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px]"
+                                >
+                                  <Merge className="w-3 h-3" />
+                                  Gộp lên
+                                </button>
+                              )}
+                            </div>
+                            <input
+                              type="text"
+                              value={item.targetPath}
+                              onChange={(e) =>
+                                handleRightPaneChange(item, {
+                                  targetPath: e.target.value,
+                                })
+                              }
+                              className="mt-1.5 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 font-mono text-[11px] text-sky-300"
+                            />
+                            {item.note && (
+                              <div className="mt-1 text-[11px] leading-snug text-amber-300/90">
+                                {item.note}
+                              </div>
+                            )}
+                            {expanded && (
+                              <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-words bg-zinc-900 border border-zinc-800 rounded px-2 py-1.5 font-mono text-[10px] text-zinc-400">
+                                {item.latexContent.slice(0, 2000)}
+                                {item.latexContent.length > 2000 ? "\n…" : ""}
+                              </pre>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* The missing-template-slots box used to live here
+                        ("Phần mẫu không có trong Word (N)" with a
+                        "Đã ẩn khỏi main.tex" label per slot). Removed at
+                        the user's request — the slots are still commented
+                        out of main.tex by applySplitPlan (missingSlots is
+                        still computed and passed on confirm), just no
+                        longer reported in the modal. */}
+                    {isFlatStandalone && (
+                      <label className="flex items-center gap-2 bg-zinc-950 border border-zinc-800 rounded-md px-3 py-2 text-xs text-zinc-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={standaloneMode === "auto"}
+                          onChange={(e) =>
+                            setStandaloneMode(e.target.checked ? "auto" : "report")
+                          }
+                          className="accent-indigo-500"
+                        />
+                        Xuất gọn 1 file (article) thay vì chia chương
+                      </label>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
@@ -283,9 +621,10 @@ export function ImportDocxModal({
                     <input
                       type="text"
                       value={variables.title}
-                      onChange={(e) =>
-                        setVariables((v) => ({ ...v, title: e.target.value }))
-                      }
+                      onChange={(e) => {
+                        markVarDirty("title");
+                        setVariables((v) => ({ ...v, title: e.target.value }));
+                      }}
                       className="w-full bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1.5"
                     />
                   </div>
@@ -294,9 +633,10 @@ export function ImportDocxModal({
                     <input
                       type="text"
                       value={variables.subtitle}
-                      onChange={(e) =>
-                        setVariables((v) => ({ ...v, subtitle: e.target.value }))
-                      }
+                      onChange={(e) => {
+                        markVarDirty("subtitle");
+                        setVariables((v) => ({ ...v, subtitle: e.target.value }));
+                      }}
                       className="w-full bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1.5"
                     />
                   </div>
@@ -305,9 +645,10 @@ export function ImportDocxModal({
                     <input
                       type="text"
                       value={variables.supervisor}
-                      onChange={(e) =>
-                        setVariables((v) => ({ ...v, supervisor: e.target.value }))
-                      }
+                      onChange={(e) => {
+                        markVarDirty("supervisor");
+                        setVariables((v) => ({ ...v, supervisor: e.target.value }));
+                      }}
                       className="w-full bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1.5"
                     />
                   </div>
@@ -316,9 +657,10 @@ export function ImportDocxModal({
                     <input
                       type="text"
                       value={variables.university}
-                      onChange={(e) =>
-                        setVariables((v) => ({ ...v, university: e.target.value }))
-                      }
+                      onChange={(e) => {
+                        markVarDirty("university");
+                        setVariables((v) => ({ ...v, university: e.target.value }));
+                      }}
                       className="w-full bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1.5"
                     />
                   </div>
@@ -329,12 +671,13 @@ export function ImportDocxModal({
                     <textarea
                       rows={3}
                       value={variables.authors.join("\n")}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        markVarDirty("authors");
                         setVariables((v) => ({
                           ...v,
                           authors: e.target.value.split("\n"),
-                        }))
-                      }
+                        }));
+                      }}
                       className="w-full bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1.5"
                     />
                   </div>

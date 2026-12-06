@@ -1,19 +1,73 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { StreamLanguage } from "@codemirror/language";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
+import { EditorView } from "@codemirror/view";
+
+export interface JumpTarget {
+  file: string;
+  line: number;
+  nonce: number;
+}
 
 interface CodeEditorProps {
   path: string | null;
   value: string;
   isBinary: boolean;
   onChange: (nextValue: string) => void;
+  jumpTarget?: JumpTarget | null;
 }
 
-export function CodeEditor({ path, value, isBinary, onChange }: CodeEditorProps) {
+export function CodeEditor({
+  path,
+  value,
+  isBinary,
+  onChange,
+  jumpTarget,
+}: CodeEditorProps) {
   const extensions = useMemo(() => [StreamLanguage.define(stex)], []);
+  const viewRef = useRef<EditorView | null>(null);
+  // Nonce of the last jump this editor actually performed. The jump effect
+  // depends on `value` (so a jump to another file still lands after the new
+  // content arrives), but a jumpTarget that is never cleared would otherwise
+  // re-fire on EVERY keystroke: typing/deleting changes `value`, the effect
+  // re-runs, and the cursor is yanked back to the jumped-to line — "nhấn
+  // xóa 1 cái là bị nhảy chuột qua chỗ khác". A nonce is unique per jump,
+  // so once it has been performed, later value changes skip it.
+  const lastJumpNonceRef = useRef<number | null>(null);
+
+  // Jump-to-line (editable-preview plan v2, Task 3): the effect depends on
+  // [jumpTarget, value, path] because jumping to another file changes `value`
+  // afterwards — selecting before CodeMirror renders the new content would
+  // land on the wrong line. One requestAnimationFrame waits for that render.
+  // The nonce makes a repeat jump to the same file + line re-trigger.
+  useEffect(() => {
+    if (!jumpTarget || !path || jumpTarget.file !== path || !viewRef.current) {
+      return;
+    }
+    if (lastJumpNonceRef.current === jumpTarget.nonce) {
+      return;
+    }
+    const view = viewRef.current;
+    const line = jumpTarget.line;
+    const nonce = jumpTarget.nonce;
+    const raf = requestAnimationFrame(() => {
+      const total = view.state.doc.lines;
+      const clamped = Math.max(1, Math.min(line, total));
+      const lineInfo = view.state.doc.line(clamped);
+      view.dispatch({
+        selection: { anchor: lineInfo.from, head: lineInfo.to },
+      });
+      view.dispatch({
+        effects: EditorView.scrollIntoView(lineInfo.from, { y: "center" }),
+      });
+      view.focus();
+      lastJumpNonceRef.current = nonce;
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [jumpTarget, value, path]);
 
   if (!path) {
     return (
@@ -56,6 +110,9 @@ export function CodeEditor({ path, value, isBinary, onChange }: CodeEditorProps)
           theme="dark"
           extensions={extensions}
           onChange={onChange}
+          onCreateEditor={(view) => {
+            viewRef.current = view;
+          }}
           basicSetup={{
             lineNumbers: true,
             foldGutter: true,

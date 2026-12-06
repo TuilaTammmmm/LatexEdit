@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { renderLatexPages, renderLatexPreview } from "@/lib/preview/latex-to-html";
+import { renderLatexPages, renderLatexPreview, renderStructuredPreview } from "@/lib/preview/latex-to-html";
 
 describe("LaTeX-to-HTML & KaTeX previewer", () => {
   it("renders headings, bold/italic formatting, and escapes raw HTML to prevent XSS", () => {
@@ -116,5 +116,85 @@ Mục & Nội dung \\\\
     const tdMatches = pages[1].match(/<td/g) ?? [];
     expect(tdMatches).toHaveLength(2);
     expect(pages[1]).toContain("Tiếp đón &amp; đặt lịch");
+  });
+});
+
+describe("\\lstset / \\lstdefinestyle never leak into the preview", () => {
+  // The exact preamble of the user's Latex_Template (TopicDetail.tex):
+  // both commands close their brace on its own line here, and the old
+  // regexes handled that — but a template that closes on the same line as
+  // the last option ("breaklines=true }") leaked the whole body into the
+  // preview as a paragraph on page 1 ("{ basicstyle=\\ttfamily...").
+  const templatePreamble = `
+\\documentclass[en]{IPLeiriaThesis}
+\\usepackage{listings}
+\\lstset{
+    basicstyle=\\ttfamily\\footnotesize,
+    backgroundcolor=\\color{gray!3},
+    frame=single,
+    rulecolor=\\color{gray!30},
+    numbers=left,
+    breaklines=true,
+    breakatwhitespace=false
+}
+\\lstdefinestyle{terminal}{
+    basicstyle=\\ttfamily\\footnotesize,
+    backgroundcolor=\\color{gray!5},
+    frame=single,
+    rulecolor=\\color{gray!30},
+    numbers=none,
+    breaklines=true
+}
+\\begin{document}
+\\chapter{Khảo sát}
+Nội dung.
+\\end{document}
+`;
+
+  const sameLineClosePreamble = `
+\\documentclass[en]{IPLeiriaThesis}
+\\usepackage{listings}
+\\lstset{
+    basicstyle=\\ttfamily\\footnotesize,
+    backgroundcolor=\\color{gray!3},
+    frame=single,
+    rulecolor=\\color{gray!30},
+    numbers=none, breaklines=true }
+\\lstdefinestyle{terminal}{ basicstyle=\\ttfamily\\footnotesize, backgroundcolor=\\color{gray!5}, frame=single, rulecolor=\\color{gray!50}, numbers=none, breaklines=true }
+\\begin{document}
+\\chapter{Khảo sát}
+Nội dung.
+\\end{document}
+`;
+
+  it("legacy path: strips both commands in the template's own format", () => {
+    const html = renderLatexPreview(templatePreamble, {});
+    expect(html).not.toContain("basicstyle");
+    expect(html).not.toContain("lstset");
+    expect(html).not.toContain("gray!5");
+    expect(html).toContain("Khảo sát");
+    expect(html).toContain("Nội dung.");
+  });
+
+  it("legacy path: strips both commands when the brace closes on the same line", () => {
+    const html = renderLatexPreview(sameLineClosePreamble, {});
+    expect(html).not.toContain("basicstyle");
+    expect(html).not.toContain("lstset");
+    expect(html).not.toContain("gray!5");
+    expect(html).not.toContain("gray!50");
+    expect(html).toContain("Khảo sát");
+  });
+
+  it("structured path: \\lstdefinestyle body is not a paragraph", () => {
+    const pages = renderStructuredPreview(
+      "main.tex",
+      sameLineClosePreamble,
+      {},
+      { "main.tex": sameLineClosePreamble }
+    );
+    const allHtml = pages.flatMap((p) => p.blocks.map((b) => b.html)).join("\n");
+    expect(allHtml).not.toContain("basicstyle");
+    expect(allHtml).not.toContain("gray!5");
+    expect(allHtml).toContain("Khảo sát");
   });
 });

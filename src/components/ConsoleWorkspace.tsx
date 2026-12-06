@@ -41,6 +41,12 @@ export function ConsoleWorkspace() {
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [files, setFiles] = useState<VirtualFileRecord[]>([]);
+  // Bumps only when files are (re)loaded for a project — never on a
+  // keystroke — so the preview re-compiles after a project switch, once
+  // the new files have actually arrived (the project id alone changes
+  // before the async file load finishes, which would compile the old
+  // project's content).
+  const [filesVersion, setFilesVersion] = useState(0);
   const [activePath, setActivePath] = useState<string | null>(null);
   const [editorText, setEditorText] = useState<string>("");
   const [templates, setTemplates] = useState<TemplateRecord[]>([]);
@@ -50,6 +56,11 @@ export function ConsoleWorkspace() {
   const [saveStatus, setSaveStatus] = useState<"saved" | "saving">("saved");
   const [importOpen, setImportOpen] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(false);
+  /** Real-PDF compile (Phase 1, Hướng A): idle → compiling → done/error. */
+  const [pdfCompileStatus, setPdfCompileStatus] = useState<{
+    state: "idle" | "compiling" | "done" | "error";
+    message: string;
+  }>({ state: "idle", message: "" });
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [uploadState, setUploadState] = useState<{
     open: boolean;
@@ -58,11 +69,42 @@ export function ConsoleWorkspace() {
   const [dialog, setDialog] = useState<DialogState>({ kind: "none" });
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Task 3 (editable-preview plan v2): which file the pending 350ms save
+  // belongs to, so handlePatchFile can flush a different file's save instead
+  // of blindly clearTimeout-ing it away.
+  const pendingSaveRef = useRef<{ file: string; content: string } | null>(null);
+  const [jumpTarget, setJumpTarget] = useState<{
+    file: string;
+    line: number;
+    nonce: number;
+  } | null>(null);
+  // Draggable divider between the code editor and the preview: preview width
+  // in % of the main row (default 45, clamped 25–70 while dragging).
+  const [previewWidthPct, setPreviewWidthPct] = useState<number>(45);
+  const mainRowRef = useRef<HTMLDivElement>(null);
+  const dividerDragRef = useRef(false);
+
+  const handleDividerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dividerDragRef.current = true;
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const handleDividerPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dividerDragRef.current || !mainRowRef.current) return;
+    const rect = mainRowRef.current.getBoundingClientRect();
+    if (rect.width === 0) return;
+    const pct = ((rect.right - e.clientX) / rect.width) * 100;
+    setPreviewWidthPct(Math.min(70, Math.max(25, Math.round(pct))));
+  };
+  const handleDividerPointerUp = () => {
+    dividerDragRef.current = false;
+  };
 
   const loadFilesForProject = useCallback(
     async (projectId: string, preferredPath?: string) => {
       const list = await listProjectFiles(projectId);
       setFiles(list);
+      setFilesVersion((v) => v + 1);
       const target =
         (preferredPath && list.find((f) => f.path === preferredPath)) ||
         list.find((f) => f.path.startsWith("Chapters/") && f.path.endsWith(".tex")) ||
@@ -215,10 +257,43 @@ export function ConsoleWorkspace() {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     const projId = activeProjectId;
     const filePath = activePath;
+    pendingSaveRef.current = { file: filePath, content: nextValue };
     saveTimerRef.current = setTimeout(async () => {
       await upsertFile(projId, filePath, nextValue, "text");
+      pendingSaveRef.current = null;
       setSaveStatus("saved");
     }, 350);
+  };
+
+  // Task 3 (editable-preview plan v2): jump from the preview to a source
+  // line, and apply a preview patch to a file. Order in handlePatchFile is
+  // load-bearing — do not reorder the steps.
+  const handleJumpToSource = (file: string, line: number) => {
+    if (file !== activePath) handleSelectFile(file);
+    setJumpTarget({ file, line, nonce: Date.now() });
+  };
+
+  const handlePatchFile = async (file: string, nextContent: string) => {
+    if (!activeProjectId) return;
+    // 1. Never clearTimeout blindly: a pending save for a DIFFERENT file is
+    // flushed first, so typing in fileA is not lost when the preview patches
+    // fileB. Only a same-file timer is discarded (the patch supersedes it).
+    const pending = pendingSaveRef.current;
+    if (pending && pending.file !== file) {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      pendingSaveRef.current = null;
+      await upsertFile(activeProjectId, pending.file, pending.content, "text");
+    } else if (pending && pending.file === file) {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      pendingSaveRef.current = null;
+    }
+    setFiles((prev) =>
+      prev.map((f) => (f.path === file ? { ...f, content: nextContent } : f))
+    );
+    if (file === activePath) setEditorText(nextContent);
+    setSaveStatus("saving");
+    await upsertFile(activeProjectId, file, nextContent, "text");
+    setSaveStatus("saved");
   };
 
   const handleUploadFiles = async (
@@ -230,6 +305,63 @@ export function ConsoleWorkspace() {
       await upsertFile(activeProjectId, item.path, content, item.type);
     }
     await loadFilesForProject(activeProjectId, items[0]?.path ?? activePath ?? undefined);
+  };
+
+  /** Phase 1 (Hướng A): compile the whole project to a real PDF with the
+   *  WASM TeX engine, then download it. The engine runs in a Web Worker;
+   *  the first compile downloads the ~125 MB data packs (cached in
+   *  IndexedDB afterwards), so it takes a while — the status line says so. */
+  const handleCompilePdf = async () => {
+    if (!activeProjectId || pdfCompileStatus.state === "compiling") return;
+    setPdfCompileStatus({
+      state: "compiling",
+      message: "Đang tải engine TeX (lần đầu ~125 MB, đã tải rồi sẽ nhanh)…",
+    });
+    try {
+      const { compileProject } = await import("@/lib/compiler/compiler");
+      const inputs: Array<{ path: string; content: string | Uint8Array }> = [];
+      for (const f of files) {
+        if (f.type === "text" && typeof f.content === "string") {
+          inputs.push({ path: f.path, content: f.content });
+        } else if (f.type === "binary" && f.content instanceof Blob) {
+          inputs.push({
+            path: f.path,
+            content: new Uint8Array(await f.content.arrayBuffer()),
+          });
+        }
+      }
+      setPdfCompileStatus({ state: "compiling", message: "Đang biên dịch PDF…" });
+      const outcome = await compileProject(inputs, activeMainFile);
+      if (outcome.success && outcome.pdf) {
+        const blob = new Blob([outcome.pdf as unknown as BlobPart], {
+          type: "application/pdf",
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${activeMainFile.replace(/\.tex$/i, "") || "document"}.pdf`;
+        a.click();
+        URL.revokeObjectURL(url);
+        const warns = outcome.diagnostics.filter((d) => d.severity === "warning").length;
+        setPdfCompileStatus({
+          state: "done",
+          message: `Đã biên dịch xong PDF thật${warns ? ` (${warns} cảnh báo)` : ""}.`,
+        });
+      } else {
+        const first = outcome.diagnostics.find((d) => d.severity === "error");
+        setPdfCompileStatus({
+          state: "error",
+          message: first
+            ? `${first.file}:${first.line || "?"} — ${first.message}`
+            : "Biên dịch thất bại (xem log).",
+        });
+      }
+    } catch (err) {
+      setPdfCompileStatus({
+        state: "error",
+        message: err instanceof Error ? err.message : "Lỗi không xác định khi biên dịch.",
+      });
+    }
   };
 
   const handleRename = async (oldPath: string, newPath: string) => {
@@ -313,51 +445,81 @@ export function ConsoleWorkspace() {
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#0b0d12] overflow-hidden">
-      <TopBar
-        projects={projects}
-        activeProjectId={activeProjectId}
-        activeTemplate={activeTemplate}
-        saveStatus={saveStatus}
-        onSelectProject={handleSelectProject}
-        onNewProject={() => setNewProjectOpen(true)}
-        onDeleteProject={(id) => {
-          const proj = projects.find((p) => p.id === id);
-          setDialog({
-            kind: "deleteProject",
-            projectId: id,
-            projectName: proj?.name ?? "dự án này",
-          });
-        }}
-        onOpenImportDocx={() => setImportOpen(true)}
-        onOpenTemplates={() => setTemplateOpen(true)}
-        onExportZip={handleExportZip}
-      />
-
-      <main className="flex-1 flex min-h-0 overflow-hidden">
-        <FileTree
-          files={files}
-          activePath={activePath}
-          onSelectFile={handleSelectFile}
-          onOpenUploadModal={(mode) => setUploadState({ open: true, mode })}
-          onRename={handleRename}
-          onRequestDelete={(path) => setDialog({ kind: "deleteFile", path })}
+    <div className="h-screen w-screen flex flex-col bg-[#0b0d12] overflow-hidden print:h-auto print:overflow-visible print:bg-white">
+      <div className="contents print:hidden">
+        <TopBar
+          projects={projects}
+          activeProjectId={activeProjectId}
+          activeTemplate={activeTemplate}
+          saveStatus={saveStatus}
+          onSelectProject={handleSelectProject}
+          onNewProject={() => setNewProjectOpen(true)}
+          onDeleteProject={(id) => {
+            const proj = projects.find((p) => p.id === id);
+            setDialog({
+              kind: "deleteProject",
+              projectId: id,
+              projectName: proj?.name ?? "dự án này",
+            });
+          }}
+          onOpenImportDocx={() => setImportOpen(true)}
+          onOpenTemplates={() => setTemplateOpen(true)}
+          onExportZip={handleExportZip}
         />
+      </div>
 
-        <CodeEditor
-          path={activePath}
-          value={editorText}
-          isBinary={activeFile?.type === "binary"}
-          onChange={handleEditorChange}
+      <main
+        ref={mainRowRef}
+        className="flex-1 flex min-h-0 overflow-hidden print:block print:overflow-visible print:h-auto"
+      >
+        <div className="contents print:hidden">
+          <FileTree
+            files={files}
+            activePath={activePath}
+            onSelectFile={handleSelectFile}
+            onOpenUploadModal={(mode) => setUploadState({ open: true, mode })}
+            onRename={handleRename}
+            onRequestDelete={(path) => setDialog({ kind: "deleteFile", path })}
+          />
+        </div>
+
+        <div className="contents print:hidden">
+          <CodeEditor
+            path={activePath}
+            value={editorText}
+            isBinary={activeFile?.type === "binary"}
+            onChange={handleEditorChange}
+            jumpTarget={jumpTarget}
+          />
+        </div>
+
+        {/* Draggable divider: kéo để chia lại phần code / preview. */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Kéo để đổi cỡ khung xem trước"
+          title="Kéo để đổi cỡ khung xem trước"
+          onPointerDown={handleDividerPointerDown}
+          onPointerMove={handleDividerPointerMove}
+          onPointerUp={handleDividerPointerUp}
+          onPointerCancel={handleDividerPointerUp}
+          className="print:hidden w-1.5 shrink-0 cursor-col-resize touch-none bg-transparent hover:bg-indigo-400/60 active:bg-indigo-400 transition-colors"
         />
 
         <PreviewPane
+          projectId={activeProjectId ?? undefined}
+          filesVersion={filesVersion}
           mainFile={activeMainFile}
           activePath={activePath}
           isActiveBinary={activeFile?.type === "binary"}
           assetUrlMap={assetUrlMap}
           textFilesMap={textFilesMap}
+          widthPct={previewWidthPct}
           onJumpToFile={handleSelectFile}
+          onJumpToSource={handleJumpToSource}
+          onPatchFile={handlePatchFile}
+          onCompilePdf={handleCompilePdf}
+          pdfCompileStatus={pdfCompileStatus}
         />
       </main>
 

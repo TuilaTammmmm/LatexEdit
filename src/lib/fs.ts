@@ -34,6 +34,23 @@ export function isTextFile(path: string): boolean {
   return TEXT_EXTENSIONS.has(ext);
 }
 
+/**
+ * Drop the unused "portuguese" babel option the IPLeiria template ships
+ * ([main=english,portuguese]) that XeLaTeX warns about on every build
+ * ("tracklang/datatool: no support for dialect 'portuguese'") and that the
+ * class never uses (the document option is [en]). Applied on import AND on
+ * export: a template imported before this cleanup existed stays in the saved
+ * project untouched, so export is the backstop that cleans it.
+ */
+export function stripUnusedBabelPortuguese(content: string): string {
+  return content
+    .replace(/\[main=english,\s*portuguese\]\{babel\}/g, "[main=english]{babel}")
+    .replace(
+      /(\\(?:RequirePackage|usepackage)\[[^\]]*?),\s*portuguese\b([^\]]*\]\{babel\})/g,
+      "$1$2"
+    );
+}
+
 export async function importProjectZip(
   name: string,
   zipBuffer: ArrayBuffer
@@ -55,7 +72,10 @@ export async function importProjectZip(
     const cleanPath = prefix ? item.path.slice(prefix.length) : item.path;
     if (!cleanPath) continue;
     if (isTextFile(cleanPath)) {
-      const content = await item.entry.async("string");
+      let content = await item.entry.async("string");
+      if (cleanPath.toLowerCase().endsWith(".cls")) {
+        content = stripUnusedBabelPortuguese(content);
+      }
       files.push({ path: cleanPath, type: "text", content });
     } else {
       const buf = await item.entry.async("uint8array");
@@ -230,7 +250,12 @@ export async function exportProjectZip(projectId: string): Promise<Blob> {
 
   for (const file of files) {
     if (file.type === "text" && typeof file.content === "string") {
-      zip.file(file.path, file.content);
+      // Backstop for templates imported before the babel cleanup existed:
+      // the saved .cls still carries ",portuguese", so strip it on export.
+      const content = file.path.toLowerCase().endsWith(".cls")
+        ? stripUnusedBabelPortuguese(file.content)
+        : file.content;
+      zip.file(file.path, content);
     } else if (file.content instanceof Blob) {
       const buf = await file.content.arrayBuffer();
       zip.file(file.path, new Uint8Array(buf));
@@ -285,7 +310,11 @@ export async function importTemplateZip(
     const cleanPath = prefix ? item.path.slice(prefix.length) : item.path;
     if (!cleanPath) continue;
     if (isTextFile(cleanPath)) {
-      const content = await item.entry.async("string");
+      let content = await item.entry.async("string");
+      // Same unused-"portuguese" babel cleanup as importProjectZip above.
+      if (cleanPath.toLowerCase().endsWith(".cls")) {
+        content = stripUnusedBabelPortuguese(content);
+      }
       files.push({ path: cleanPath, type: "text", content });
     } else {
       const content = await item.entry.async("uint8array");
