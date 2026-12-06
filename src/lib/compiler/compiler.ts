@@ -70,9 +70,9 @@ export function getRunner(): BusyTexRunner {
       // XeLaTeX is selected per-compile by preflight when needed.
       engineMode: "combined",
       preloadDataPackages: [
-        "texlive-basic.js",
-        "texlive-recommended.js",
-        "texlive-extra.js",
+        `${BUSYTEX_BASE_PATH}/texlive-basic.js`,
+        `${BUSYTEX_BASE_PATH}/texlive-recommended.js`,
+        `${BUSYTEX_BASE_PATH}/texlive-extra.js`,
       ],
     });
   }
