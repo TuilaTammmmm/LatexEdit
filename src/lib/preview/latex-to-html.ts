@@ -1588,6 +1588,8 @@ const PREAMBLE_LINE_PREFIXES = [
   "\\hypersetup",
   "\\setcounter",
   "\\addtocounter",
+  "\\vspace",
+  "\\hspace",
   "\\null",
 ];
 

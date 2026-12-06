@@ -93,7 +93,7 @@ export function preflight(
     /\\usepackage(\[[^\]]*\])?\{(fontspec|polyglossia)\}/.test(engineText) ||
     /\\RequirePackage(\[[^\]]*\])?\{(fontspec|polyglossia)\}/.test(engineText);
   const needsVietnam =
-    /\\(?:usepackage|RequirePackage)(\[[^\]]*\])?\{vietnam\}/.test(preamble);
+    /\\(?:usepackage|RequirePackage)(\[[^\]]*\])?\{vietnam\}/.test(engineText);
   const needsBiber =
     /\\(?:usepackage|RequirePackage)(\[[^\]]*\])?\{biblatex\}/.test(preamble) ||
     /\\printbibliography\b/.test(mainTex);

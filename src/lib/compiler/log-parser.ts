@@ -50,7 +50,8 @@ const VIETNAMESE_HINTS: Array<[RegExp, string]> = [
 
 function hintFor(message: string): string | null {
   for (const [re, hint] of VIETNAMESE_HINTS) {
-    if (re.test(message)) return hint;
+    const m = message.match(re);
+    if (m) return hint.replace(/\$(\d+)/g, (_, idx) => m[Number(idx)] ?? "");
   }
   return null;
 }
