@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Bold, Code2, Italic, Underline, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Bold, Code2, Italic, Trash2, Underline } from "lucide-react";
 import type { PreviewBlock } from "@/lib/preview/latex-to-html";
 import {
   buildBlockLatex,
@@ -12,7 +12,11 @@ import {
 
 interface InlineBlockEditorProps {
   block: PreviewBlock;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
   onSave: (nextRawLatex: string) => void;
+  onDelete?: () => void;
+  onMove?: (dir: "up" | "down") => void;
   onCancel: () => void;
   onJumpToCode: () => void;
 }
@@ -117,7 +121,11 @@ type TextFmt = { bold?: boolean; italic?: boolean; underline?: boolean; code?: b
 
 export function InlineBlockEditor({
   block,
+  canMoveUp,
+  canMoveDown,
   onSave,
+  onDelete,
+  onMove,
   onCancel,
   onJumpToCode,
 }: InlineBlockEditorProps) {
@@ -305,6 +313,38 @@ export function InlineBlockEditor({
           </>
         )}
         <span className="flex-1" />
+        {onMove && (
+          <>
+            <button
+              type="button"
+              aria-label="Di chuyển lên"
+              disabled={!canMoveUp}
+              className="p-1 rounded text-zinc-600 hover:bg-zinc-200 disabled:opacity-30"
+              onClick={() => onMove("up")}
+            >
+              <ArrowUp className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Di chuyển xuống"
+              disabled={!canMoveDown}
+              className="p-1 rounded text-zinc-600 hover:bg-zinc-200 disabled:opacity-30"
+              onClick={() => onMove("down")}
+            >
+              <ArrowDown className="h-3.5 w-3.5" />
+            </button>
+          </>
+        )}
+        {onDelete && (
+          <button
+            type="button"
+            aria-label="Xóa khối"
+            className="p-1 rounded text-zinc-500 hover:bg-red-100 hover:text-red-700"
+            onClick={onDelete}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        )}
         <button
           type="button"
           className="rounded bg-[#642b33] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#4e2129]"
@@ -325,8 +365,8 @@ export function InlineBlockEditor({
           aria-label="Nhảy tới dòng code"
           onClick={onJumpToCode}
         >
-          <X className="h-3 w-3" />
-          {`</> Dòng ${block.source.startLine}`}
+          <Code2 className="h-3 w-3" />
+          {`Dòng ${block.source.startLine}`}
         </button>
       </div>
       <div

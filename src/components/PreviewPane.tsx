@@ -4,7 +4,10 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
+  Code2,
   Eye,
   FileDown,
   FileText,
@@ -16,6 +19,7 @@ import {
   Printer,
   RefreshCw,
   SlidersHorizontal,
+  Trash2,
   X,
   ZoomIn,
   ZoomOut,
@@ -50,11 +54,6 @@ const HEADING_KINDS: PreviewBlock["kind"][] = [
 const NON_EDITABLE_KINDS: PreviewBlock["kind"][] = [
   "cover",
   "table",
-  "math",
-  // A code listing is raw verbatim text, not rich text — the inline editor
-  // would mangle it. Clicking it shows the jump-only hint (double-click
-  // jumps to the lstlisting in the code editor), like a table.
-  "code",
   "toc",
   "lof",
   "lot",
@@ -178,6 +177,106 @@ interface BlockViewProps {
  * on click; figure/image blocks open the image overlay; cover/table/math/toc
  * blocks are jump-only (double-click jumps to the source line).
  */
+function RawBlockEditor({
+  block,
+  canMoveUp,
+  canMoveDown,
+  onSave,
+  onDelete,
+  onMove,
+  onCancel,
+  onJumpToCode,
+}: {
+  block: PreviewBlock;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  onSave: (nextRaw: string) => void;
+  onDelete: () => void;
+  onMove: (dir: "up" | "down") => void;
+  onCancel: () => void;
+  onJumpToCode: () => void;
+}) {
+  const [text, setText] = useState(block.rawLatex);
+  return (
+    <div
+      onClick={(e) => e.stopPropagation()}
+      className="rounded-md ring-2 ring-sky-600 ring-offset-2 ring-offset-white bg-white"
+    >
+      <div className="flex flex-wrap items-center gap-1 rounded-t-md border-b border-zinc-200 bg-zinc-50 px-2 py-1.5 font-sans">
+        <span className="text-[11px] font-medium text-zinc-600">
+          {block.kind === "math" ? "Công thức LaTeX" : "Khối code"}
+        </span>
+        <span className="flex-1" />
+        <button
+          type="button"
+          aria-label="Di chuyển lên"
+          disabled={!canMoveUp}
+          className="p-1 rounded text-zinc-600 hover:bg-zinc-200 disabled:opacity-30"
+          onClick={() => onMove("up")}
+        >
+          <ArrowUp className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          aria-label="Di chuyển xuống"
+          disabled={!canMoveDown}
+          className="p-1 rounded text-zinc-600 hover:bg-zinc-200 disabled:opacity-30"
+          onClick={() => onMove("down")}
+        >
+          <ArrowDown className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          aria-label="Xóa khối"
+          className="p-1 rounded text-zinc-500 hover:bg-red-100 hover:text-red-700"
+          onClick={onDelete}
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          className="rounded bg-[#642b33] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#4e2129]"
+          onClick={() => onSave(text)}
+        >
+          Lưu (Ctrl+Enter)
+        </button>
+        <button
+          type="button"
+          className="rounded px-2 py-1 text-xs text-zinc-600 hover:bg-zinc-200"
+          onClick={onCancel}
+        >
+          Hủy (Esc)
+        </button>
+        <button
+          type="button"
+          aria-label="Nhảy tới dòng code"
+          className="flex items-center gap-1 rounded px-2 py-1 font-mono text-[11px] text-zinc-500 hover:bg-zinc-200"
+          onClick={onJumpToCode}
+        >
+          <Code2 className="h-3 w-3" />
+          {`Dòng ${block.source.startLine}`}
+        </button>
+      </div>
+      <textarea
+        autoFocus
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            onSave(text);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            onCancel();
+          }
+        }}
+        rows={Math.min(14, Math.max(3, text.split("\n").length + 1))}
+        className="w-full p-3 font-mono text-xs text-zinc-800 bg-zinc-50/40 rounded-b-md outline-none resize-y"
+      />
+    </div>
+  );
+}
+
 function BlockView({
   block,
   isSelected,
@@ -213,11 +312,30 @@ function BlockView({
   }
 
   if (isEditing && block.editable) {
+    if (block.kind === "math" || block.kind === "code") {
+      return (
+        <RawBlockEditor
+          key={block.id}
+          block={block}
+          canMoveUp={canMoveUp}
+          canMoveDown={canMoveDown}
+          onSave={(nextRaw) => onPatch(block, nextRaw)}
+          onDelete={() => onPatch(block, "")}
+          onMove={(dir) => onMove(block, dir)}
+          onCancel={onCancelEdit}
+          onJumpToCode={jumpToCode}
+        />
+      );
+    }
     return (
       <InlineBlockEditor
         key={block.id}
         block={block}
+        canMoveUp={canMoveUp}
+        canMoveDown={canMoveDown}
         onSave={(nextRaw) => onPatch(block, nextRaw)}
+        onDelete={() => onPatch(block, "")}
+        onMove={(dir) => onMove(block, dir)}
         onCancel={onCancelEdit}
         onJumpToCode={jumpToCode}
       />
@@ -435,7 +553,7 @@ export function PreviewPane({  mainFile,
   // wrapper can reserve the scaled size for the scrollbar. offsetWidth /
   // offsetHeight ignore the transform, which is exactly the layout size.
   const [zoomContentSize, setZoomContentSize] = useState({ w: 0, h: 0 });
-  const [mode, setMode] = useState<"view" | "edit">("view");
+  const [mode, setMode] = useState<"view" | "edit">("edit");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
