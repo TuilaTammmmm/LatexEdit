@@ -31,8 +31,8 @@ import type { LatexDiagnostic } from "../preview/diagnostics";
 export const BUSYTEX_BASE_PATH =
   process.env.NEXT_PUBLIC_BUSYTEX_BASE_PATH ?? "/core/busytex";
 
-/** Hard timeout for one compile (the plan's 30–45 s safeguard). */
-export const COMPILE_TIMEOUT_MS = 45_000;
+/** Hard timeout for one compile (90 s for multi-pass 80+ page theses). */
+export const COMPILE_TIMEOUT_MS = 90_000;
 
 export interface ProjectFileInput {
   path: string;
@@ -170,7 +170,7 @@ function patchForWasmCompiler(content: string, hasVietnam: boolean): string {
     .replace(/\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{newpx(?:math|text)\}/g, "\\usepackage{mathpazo}")
     .replace(
       /\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{minted\}/g,
-      "\\usepackage{listings}\n\\providecommand{\\setminted}[2][]{}\n\\providecommand{\\usemintedstyle}[2][]{}\n\\providecommand{\\mintinline}[3][]{\\texttt{#3}}"
+      "\\usepackage{newfloat}\n\\DeclareFloatingEnvironment[fileext=lol,placement={!htbp},name=Listing]{listing}\n\\usepackage{listings}\n\\providecommand{\\setminted}[2][]{}\n\\providecommand{\\usemintedstyle}[2][]{}\n\\providecommand{\\mintinline}[3][]{\\texttt{#3}}"
     )
     .replace(/\\begin\{minted\}(?:\[[^\]]*\])?\{[^}]*\}/g, "\\begin{lstlisting}")
     .replace(/\\end\{minted\}/g, "\\end{lstlisting}");
