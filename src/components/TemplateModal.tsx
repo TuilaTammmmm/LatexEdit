@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { FolderArchive, Trash2, Upload, X } from "lucide-react";
+import { FolderArchive, Trash2, Upload } from "lucide-react";
+import { ModalShell } from "./ui/ModalShell";
 import type { TemplateRecord } from "@/lib/types";
 
 interface TemplateModalProps {
@@ -26,8 +27,6 @@ export function TemplateModal({
   const [tplName, setTplName] = useState("");
   const [uploading, setUploading] = useState(false);
 
-  if (!open) return null;
-
   const handleFileUpload = async (file: File) => {
     setUploading(true);
     try {
@@ -41,23 +40,14 @@ export function TemplateModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-zinc-900 border border-zinc-700 rounded-xl w-full max-w-xl text-zinc-100 shadow-2xl">
-        <div className="px-5 py-3.5 border-b border-zinc-800 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <FolderArchive className="w-4 h-4 text-amber-400" />
-            <h2 className="font-semibold text-sm">Quản lý Mẫu LaTeX (Templates)</h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 rounded hover:bg-zinc-800 text-zinc-400"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="p-5 space-y-4">
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      title="Quản lý Mẫu LaTeX"
+      icon={<FolderArchive className="w-4 h-4 text-amber-400 shrink-0" />}
+      maxWidthClass="max-w-xl"
+    >
+      <div className="p-5 space-y-4 overflow-y-auto">
           <div className="space-y-2 max-h-60 overflow-y-auto">
             <div
               onClick={() => {
@@ -112,15 +102,15 @@ export function TemplateModal({
                 </div>
 
                 {!tpl.isBuiltin && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDeleteTemplate(tpl.id);
-                    }}
-                    className="p-1.5 rounded hover:bg-red-950 text-zinc-400 hover:text-red-300"
-                    title="Xóa mẫu"
-                  >
+                    <button
+                      type="button"
+                      aria-label="Xóa mẫu"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteTemplate(tpl.id);
+                      }}
+                      className="p-1.5 rounded hover:bg-red-950 text-zinc-400 hover:text-red-300"
+                    >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 )}
@@ -156,7 +146,6 @@ export function TemplateModal({
             </div>
           </div>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

@@ -91,7 +91,6 @@ export function TableBlockEditor({ block, onPatch, onJumpToCode }: TableBlockEdi
         onJumpToCode();
       }}
       className="group relative rounded-sm px-1 -mx-1 cursor-pointer hover:bg-sky-50/70 hover:outline hover:outline-1 hover:outline-sky-300"
-      title="Bấm vào một ô để sửa nội dung • Bấm vào bảng để chỉnh độ rộng cột • Double-click để xem mã LaTeX"
     >
       <div onClick={handleTableClick} dangerouslySetInnerHTML={{ __html: block.html }} />
       {isSplitChunk && (

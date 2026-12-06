@@ -275,16 +275,16 @@ export function InlineBlockEditor({
         className="flex flex-wrap items-center gap-1 rounded-t-md border-b border-zinc-200 bg-zinc-50 px-2 py-1.5 font-sans"
         onMouseDown={(e) => e.preventDefault()}
       >
-        <button type="button" className={toolbarBtn} title="Đậm (B)" onClick={() => toggleFormat("strong")}>
+        <button type="button" className={toolbarBtn} aria-label="Đậm" onClick={() => toggleFormat("strong")}>
           <Bold className="h-4 w-4" />
         </button>
-        <button type="button" className={toolbarBtn} title="Nghiêng (I)" onClick={() => toggleFormat("em")}>
+        <button type="button" className={toolbarBtn} aria-label="Nghiêng" onClick={() => toggleFormat("em")}>
           <Italic className="h-4 w-4" />
         </button>
-        <button type="button" className={toolbarBtn} title="Gạch chân (U)" onClick={() => toggleFormat("u")}>
+        <button type="button" className={toolbarBtn} aria-label="Gạch chân" onClick={() => toggleFormat("u")}>
           <Underline className="h-4 w-4" />
         </button>
-        <button type="button" className={toolbarBtn} title="Code" onClick={() => toggleFormat("code")}>
+        <button type="button" className={toolbarBtn} aria-label="Code" onClick={() => toggleFormat("code")}>
           <Code2 className="h-4 w-4" />
         </button>
         {isHeading && (
@@ -295,7 +295,7 @@ export function InlineBlockEditor({
               onChange={(e) => setLevel(e.target.value as HeadingLevel)}
               onMouseDown={(e) => e.stopPropagation()}
               className="rounded border border-zinc-200 bg-white px-1.5 py-1 text-xs text-zinc-700 outline-none"
-              title="Đổi cấp tiêu đề khi lưu"
+              aria-label="Đổi cấp tiêu đề"
             >
               <option value="paragraph">Đoạn văn</option>
               <option value="chapter">Chương (H1)</option>
@@ -322,7 +322,7 @@ export function InlineBlockEditor({
         <button
           type="button"
           className="flex items-center gap-1 rounded px-2 py-1 font-mono text-[11px] text-zinc-500 hover:bg-zinc-200"
-          title="Nhảy tới dòng code"
+          aria-label="Nhảy tới dòng code"
           onClick={onJumpToCode}
         >
           <X className="h-3 w-3" />

@@ -91,7 +91,18 @@ export async function ensureEngine(
         // it by re-creating the runner with the callback is not possible
         // after construction, so progress is best-effort here.
       }
-      await r.initialize(true); // true = Web Worker
+      try {
+        await r.initialize(true); // true = Web Worker
+      } catch {
+        // Fall back to direct main-thread initialization when Worker fails
+        // (e.g. cross-origin BUSYTEX_BASE_PATH or browser Worker restrictions).
+        try {
+          r.terminate();
+        } catch {
+          // ignore
+        }
+        await r.initialize(false);
+      }
     })().catch((err) => {
       initPromise = null;
       throw err;

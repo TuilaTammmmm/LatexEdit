@@ -1162,13 +1162,14 @@ type ListToken =
   | { type: "end"; env: "itemize" | "enumerate" };
 
 function tokenizeListBody(body: string): ListToken[] {
+  const cleaned = body.replace(/^\s*\[[^\]]*\]\s*/, "");
   const tokens: ListToken[] = [];
-  const re = /\\item(?=[\s}]|$)|\\begin\{(itemize|enumerate)\}|\\end\{(itemize|enumerate)\}/g;
+  const re = /\\item(?=[\s}]|$)|\\begin\{(itemize|enumerate)\}(?:\[[^\]]*\])?|\\end\{(itemize|enumerate)\}/g;
   let last = 0;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(body)) !== null) {
+  while ((m = re.exec(cleaned)) !== null) {
     if (m.index > last) {
-      tokens.push({ type: "text", text: body.slice(last, m.index) });
+      tokens.push({ type: "text", text: cleaned.slice(last, m.index) });
     }
     if (m[0].startsWith("\\item")) tokens.push({ type: "item" });
     else if (m[0].startsWith("\\begin")) {
@@ -1178,7 +1179,7 @@ function tokenizeListBody(body: string): ListToken[] {
     }
     last = m.index + m[0].length;
   }
-  if (last < body.length) tokens.push({ type: "text", text: body.slice(last) });
+  if (last < cleaned.length) tokens.push({ type: "text", text: cleaned.slice(last) });
   return tokens;
 }
 
@@ -1577,6 +1578,15 @@ const PREAMBLE_LINE_PREFIXES = [
   "\\pdfbookmark",
   "\\ClearShipoutPictureBG",
   "\\AddToShipoutPictureBG",
+  "\\setlength",
+  "\\raggedbottom",
+  "\\sloppy",
+  "\\fussy",
+  "\\pagestyle",
+  "\\geometry",
+  "\\hypersetup",
+  "\\setcounter",
+  "\\addtocounter",
   "\\null",
 ];
 

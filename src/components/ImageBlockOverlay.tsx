@@ -164,7 +164,7 @@ export function ImageBlockOverlay({
           type="button"
           className={alignBtn}
           data-active={opts.align === "left"}
-          title="Căn trái"
+          aria-label="Căn trái"
           onClick={() =>
             commit(
               updateImageBlockLatex(
@@ -181,7 +181,7 @@ export function ImageBlockOverlay({
           type="button"
           className={alignBtn}
           data-active={opts.align === "center"}
-          title="Căn giữa"
+          aria-label="Căn giữa"
           onClick={() =>
             commit(
               updateImageBlockLatex(
@@ -198,7 +198,7 @@ export function ImageBlockOverlay({
           type="button"
           className={alignBtn}
           data-active={opts.align === "right"}
-          title="Căn phải"
+          aria-label="Căn phải"
           onClick={() =>
             commit(
               updateImageBlockLatex(
@@ -215,7 +215,7 @@ export function ImageBlockOverlay({
         <button
           type="button"
           className="p-1 rounded hover:bg-zinc-200 text-zinc-600 disabled:opacity-30"
-          title="Di chuyển lên"
+          aria-label="Di chuyển lên"
           disabled={!canMoveUp}
           onClick={() => onMove("up")}
         >
@@ -224,7 +224,7 @@ export function ImageBlockOverlay({
         <button
           type="button"
           className="p-1 rounded hover:bg-zinc-200 text-zinc-600 disabled:opacity-30"
-          title="Di chuyển xuống"
+          aria-label="Di chuyển xuống"
           disabled={!canMoveDown}
           onClick={() => onMove("down")}
         >
@@ -234,7 +234,7 @@ export function ImageBlockOverlay({
         <button
           type="button"
           className="p-1 rounded hover:bg-zinc-200 text-zinc-600"
-          title="Nhảy tới dòng code"
+          aria-label="Nhảy tới dòng code"
           onClick={onJumpToCode}
         >
           <Code2 className="h-3.5 w-3.5" />

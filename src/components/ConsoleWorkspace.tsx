@@ -67,6 +67,20 @@ export function ConsoleWorkspace() {
     mode: "upload" | "folder" | "create";
   }>({ open: false, mode: "upload" });
   const [dialog, setDialog] = useState<DialogState>({ kind: "none" });
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setSidebarOpen((o) => !o);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Task 3 (editable-preview plan v2): which file the pending 350ms save
@@ -452,6 +466,8 @@ export function ConsoleWorkspace() {
           activeProjectId={activeProjectId}
           activeTemplate={activeTemplate}
           saveStatus={saveStatus}
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={() => setSidebarOpen((o) => !o)}
           onSelectProject={handleSelectProject}
           onNewProject={() => setNewProjectOpen(true)}
           onDeleteProject={(id) => {
@@ -472,16 +488,18 @@ export function ConsoleWorkspace() {
         ref={mainRowRef}
         className="flex-1 flex min-h-0 overflow-hidden print:block print:overflow-visible print:h-auto"
       >
-        <div className="contents print:hidden">
-          <FileTree
-            files={files}
-            activePath={activePath}
-            onSelectFile={handleSelectFile}
-            onOpenUploadModal={(mode) => setUploadState({ open: true, mode })}
-            onRename={handleRename}
-            onRequestDelete={(path) => setDialog({ kind: "deleteFile", path })}
-          />
-        </div>
+        {sidebarOpen && (
+          <div className="contents print:hidden">
+            <FileTree
+              files={files}
+              activePath={activePath}
+              onSelectFile={handleSelectFile}
+              onOpenUploadModal={(mode) => setUploadState({ open: true, mode })}
+              onRename={handleRename}
+              onRequestDelete={(path) => setDialog({ kind: "deleteFile", path })}
+            />
+          </div>
+        )}
 
         <div className="contents print:hidden">
           <CodeEditor
@@ -498,7 +516,6 @@ export function ConsoleWorkspace() {
           role="separator"
           aria-orientation="vertical"
           aria-label="Kéo để đổi cỡ khung xem trước"
-          title="Kéo để đổi cỡ khung xem trước"
           onPointerDown={handleDividerPointerDown}
           onPointerMove={handleDividerPointerMove}
           onPointerUp={handleDividerPointerUp}

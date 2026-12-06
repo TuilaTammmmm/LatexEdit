@@ -9,10 +9,14 @@ import {
   FileDown,
   FileText,
   Image as ImageIcon,
+  Loader2,
+  Maximize2,
   Pencil,
   Plus,
   Printer,
   RefreshCw,
+  SlidersHorizontal,
+  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -201,7 +205,6 @@ function BlockView({
           e.stopPropagation();
           jumpToCode();
         }}
-        title="Double-click để xem mã LaTeX"
         className="group relative rounded-sm px-1 -mx-1 cursor-default"
       >
         <div dangerouslySetInnerHTML={{ __html: block.html }} />
@@ -273,11 +276,6 @@ function BlockView({
         e.stopPropagation();
         jumpToCode();
       }}
-      title={
-        editable
-          ? "Bấm để sửa • Double-click để xem mã LaTeX"
-          : "Double-click để xem mã LaTeX"
-      }
       className={`group relative rounded-sm px-1 -mx-1 ${
         editable ? "cursor-pointer hover:bg-sky-50/70 hover:outline hover:outline-1 hover:outline-sky-300" : "cursor-default"
       } ${isSelected ? "outline outline-1 outline-[#642b33] bg-rose-50/40" : ""} ${notice ? "outline outline-1 outline-amber-400 bg-amber-50/60" : ""}`}
@@ -362,7 +360,7 @@ function StructuredPageView({
                 <div className="print:hidden group/insert relative flex justify-center py-0.5">
                   <button
                     type="button"
-                    title="Chèn đoạn văn mới sau khối này"
+                    aria-label="Chèn đoạn văn mới"
                     onClick={(e) => {
                       e.stopPropagation();
                       onInsertAfter(block);
@@ -438,9 +436,26 @@ export function PreviewPane({  mainFile,
   // offsetHeight ignore the transform, which is exactly the layout size.
   const [zoomContentSize, setZoomContentSize] = useState({ w: 0, h: 0 });
   const [mode, setMode] = useState<"view" | "edit">("view");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
   const [staleNotice, setStaleNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (settingsOpen) {
+          setSettingsOpen(false);
+        } else if (editingBlockId) {
+          setEditingBlockId(null);
+        } else if (selectedBlockId) {
+          setSelectedBlockId(null);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [settingsOpen, editingBlockId, selectedBlockId]);
   // Hint shown under a jump-only block (table/cover/math/toc) clicked in
   // edit mode, so the click visibly does something instead of looking dead.
   const [notice, setNotice] = useState<{ blockId: string; text: string } | null>(null);
@@ -665,28 +680,28 @@ export function PreviewPane({  mainFile,
       style={widthPct !== undefined ? { width: `${widthPct}%` } : undefined}
       className="w-[45%] min-w-[360px] print:w-full print:border-0 print:h-auto print:overflow-visible bg-[#181a22] border-l border-white/8 flex flex-col h-full shrink-0"
     >
-      <div className="print:hidden bg-[#101218] border-b border-white/8 shrink-0">
-        <div className="h-9 px-3 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1 min-w-0 flex-1">
+      <div className="print:hidden bg-[#101218] border-b border-white/8 shrink-0 relative">
+        <div className="min-h-9 px-2.5 py-1 flex flex-wrap items-center justify-between gap-1.5">
+        <div className="flex items-center gap-1 min-w-0">
           <button
             type="button"
             onClick={() => setActiveTab("pdf")}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition min-w-0 ${
+            className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium transition min-w-0 ${
               activeTab === "pdf"
                 ? "bg-indigo-500/15 text-indigo-200 border border-indigo-400/30"
                 : "text-zinc-400 hover:text-zinc-200 hover:bg-white/5 border border-transparent"
             }`}
           >
             <FileText className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-            <span className="truncate">
-              {mainFile} ({structuredPages.length > 0 ? structuredPages.length : pages.length} trang)
+            <span className="truncate max-w-[140px]">
+              {mainFile} ({structuredPages.length > 0 ? structuredPages.length : pages.length})
             </span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab("errors")}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition shrink-0 ${
               activeTab === "errors"
                 ? "bg-white/10 text-white border border-white/15"
                 : "text-zinc-400 hover:text-zinc-200 hover:bg-white/5 border border-transparent"
@@ -699,115 +714,123 @@ export function PreviewPane({  mainFile,
             ) : (
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
             )}
-            <span>Báo lỗi ({diagnostics.length})</span>
+            <span className="font-mono text-[11px]">{diagnostics.length}</span>
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           {activeTab === "pdf" && (
             <>
-              <div className="inline-flex items-center bg-white/5 border border-white/10 rounded-md p-0.5 text-[11px] text-zinc-200">
+              <div className="inline-flex items-center bg-white/5 border border-white/10 rounded-md p-0.5 text-zinc-200">
                 <button
                   type="button"
+                  aria-label="Chế độ xem"
                   onClick={() => {
                     setNotice(null);
                     setMode("view");
                   }}
-                  title="Chế độ Xem — double-click nhảy tới dòng code"
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded ${
+                  className={`p-1 rounded ${
                     mode === "view" ? "bg-white/15 text-white" : "text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
                   <Eye className="w-3.5 h-3.5" />
-                  Xem
                 </button>
                 <button
                   type="button"
+                  aria-label="Chế độ chỉnh sửa"
                   onClick={() => {
                     setNotice(null);
                     setMode("edit");
                   }}
-                  title="Chế độ Chỉnh sửa — bấm vào khối để sửa như Word, kéo ảnh để đổi cỡ"
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded ${
+                  className={`p-1 rounded ${
                     mode === "edit" ? "bg-[#642b33] text-white" : "text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
                   <Pencil className="w-3.5 h-3.5" />
-                  Sửa
                 </button>
               </div>
-              <div className="inline-flex items-center bg-white/5 border border-white/10 rounded-md px-1 py-0.5 text-[11px] text-zinc-200">
+              <div className="inline-flex items-center bg-white/5 border border-white/10 rounded-md px-0.5 py-0.5 text-[11px] text-zinc-200">
                 <button
                   type="button"
+                  aria-label="Thu nhỏ"
                   onClick={() => setZoom((z) => Math.max(40, z - 10))}
-                  title="Thu nhỏ"
-                  className="p-0.5 hover:text-white"
+                  className="p-1 hover:text-white"
                 >
                   <ZoomOut className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
+                  aria-label="Đặt 100%"
                   onClick={() => setZoom(100)}
-                  title="Đặt về 100% A4"
-                  className="px-1.5 font-mono text-[11px] hover:text-white"
+                  className="px-1 font-mono text-[11px] hover:text-white"
                 >
                   {zoom}%
                 </button>
                 <button
                   type="button"
+                  aria-label="Vừa trang"
                   onClick={fitZoomToWidth}
-                  title="Vừa trang — chỉnh cỡ để cả trang A4 vừa khung xem, không phải cuộn ngang"
-                  className="px-1.5 text-[11px] hover:text-white"
+                  className="p-1 hover:text-white"
                 >
-                  Vừa trang
+                  <Maximize2 className="w-3 h-3" />
                 </button>
                 <button
                   type="button"
+                  aria-label="Phóng to"
                   onClick={() => setZoom((z) => Math.min(180, z + 10))}
-                  title="Phóng to"
-                  className="p-0.5 hover:text-white"
+                  className="p-1 hover:text-white"
                 >
                   <ZoomIn className="w-3.5 h-3.5" />
                 </button>
               </div>
               <button
                 type="button"
+                aria-label="Làm mới xem trước"
                 onClick={() => setCompileNonce((n) => n + 1)}
-                title="Biên dịch lại preview từ file LaTeX hiện tại (tính lại ngắt trang)"
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-indigo-200 transition shrink-0"
+                className="p-1.5 rounded-md bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-indigo-200 transition shrink-0"
               >
-                <RefreshCw className="w-3 h-3" />
-                Biên dịch lại
+                <RefreshCw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Cài đặt hiển thị"
+                onClick={() => setSettingsOpen((o) => !o)}
+                className={`p-1.5 rounded-md border transition shrink-0 ${
+                  settingsOpen
+                    ? "bg-white/15 border-white/25 text-white"
+                    : "bg-white/5 hover:bg-white/10 border-white/10 text-zinc-300"
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
               </button>
             </>
           )}
 
           <button
             type="button"
+            aria-label="In hoặc lưu PDF"
             onClick={() => window.print()}
-            title="In hoặc Lưu thành PDF qua trình duyệt"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 transition shrink-0"
+            className="p-1.5 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 transition shrink-0"
           >
-            <Printer className="w-3 h-3 text-indigo-300" />
-            <span className="hidden sm:inline">In / Lưu PDF</span>
+            <Printer className="w-3.5 h-3.5 text-indigo-300" />
           </button>
 
           {onCompilePdf && (
             <button
               type="button"
+              aria-label="Biên dịch PDF thật"
               onClick={onCompilePdf}
               disabled={pdfCompileStatus?.state === "compiling"}
-              title="Biên dịch PDF thật bằng engine TeX (WASM) — lần đầu tải engine ~125 MB, các lần sau dùng cache"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-emerald-200 transition shrink-0 disabled:opacity-50"
+              className="p-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-emerald-200 transition shrink-0 disabled:opacity-50"
             >
-              <FileDown className="w-3 h-3" />
-              <span className="hidden sm:inline">
-                {pdfCompileStatus?.state === "compiling"
-                  ? "Đang biên dịch…"
-                  : "Biên dịch PDF thật"}
-              </span>
+              {pdfCompileStatus?.state === "compiling" ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FileDown className="w-3.5 h-3.5" />
+              )}
             </button>
           )}
+        </div>
         </div>
         {pdfCompileStatus && pdfCompileStatus.state !== "idle" && (
           <div
@@ -822,33 +845,42 @@ export function PreviewPane({  mainFile,
             {pdfCompileStatus.message}
           </div>
         )}
-      </div>
 
-        {activeTab === "pdf" && (
-          <div className="h-8 px-3 flex items-center gap-2 border-t border-white/5 text-[11px] text-zinc-400">
-            <span className="shrink-0">Kiểu chữ:</span>
-              {/* Typography: font / size / line spacing, per the standard
-                  report format. Changing these re-parses + re-paginates
-                  with rescaled weights, so the page breaks follow the
-                  new sizes. "Chuẩn" = Times New Roman 13pt / 1.5. */}
-              <div className="inline-flex items-center gap-1 bg-white/5 border border-white/10 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-200">
+        {activeTab === "pdf" && settingsOpen && (
+          <div className="absolute right-2.5 top-10 z-30 w-64 rounded-xl bg-[#141720] border border-white/15 shadow-2xl p-3 space-y-3 text-xs text-zinc-200">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-zinc-100">Cài đặt hiển thị</span>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                className="p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <label className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                <span>Phông chữ</span>
                 <select
                   value={fontFamily}
                   onChange={(e) => { setFontFamily(e.target.value as "palatino" | "times"); setCompileNonce((n) => n + 1); }}
-                  title="Phông chữ"
-                  className="bg-transparent outline-none text-[11px] [&>option]:text-zinc-900"
+                  className="bg-[#0d1017] border border-white/10 rounded px-2 py-1 text-[11px] text-zinc-100 outline-none"
                 >
                   <option value="palatino">Pagella</option>
                   <option value="times">Times New Roman</option>
                 </select>
+              </label>
+
+              <label className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                <span>Cỡ chữ</span>
                 <select
                   value={typography.fontSizePt}
                   onChange={(e) => {
                     setTypography((t) => ({ ...t, fontSizePt: Number(e.target.value) }));
                     setCompileNonce((n) => n + 1);
                   }}
-                  title="Cỡ chữ"
-                  className="bg-transparent outline-none text-[11px] [&>option]:text-zinc-900"
+                  className="bg-[#0d1017] border border-white/10 rounded px-2 py-1 text-[11px] text-zinc-100 outline-none"
                 >
                   {[11, 12, 13, 14].map((pt) => (
                     <option key={pt} value={pt}>
@@ -856,14 +888,17 @@ export function PreviewPane({  mainFile,
                     </option>
                   ))}
                 </select>
+              </label>
+
+              <label className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                <span>Giãn dòng</span>
                 <select
                   value={typography.lineSpacing}
                   onChange={(e) => {
                     setTypography((t) => ({ ...t, lineSpacing: Number(e.target.value) }));
                     setCompileNonce((n) => n + 1);
                   }}
-                  title="Giãn dòng"
-                  className="bg-transparent outline-none text-[11px] [&>option]:text-zinc-900"
+                  className="bg-[#0d1017] border border-white/10 rounded px-2 py-1 text-[11px] text-zinc-100 outline-none"
                 >
                   {[1.0, 1.2, 1.5, 2.0].map((sp) => (
                     <option key={sp} value={sp}>
@@ -871,31 +906,33 @@ export function PreviewPane({  mainFile,
                     </option>
                   ))}
                 </select>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTypography(STANDARD_TYPOGRAPHY);
-                    setFontFamily("times");
-                    setCompileNonce((n) => n + 1);
-                  }}
-                  title="Đặt theo chuẩn báo cáo: Times New Roman 13pt, giãn dòng 1.5"
-                  className="px-1.5 py-0.5 rounded hover:bg-white/10 text-indigo-300"
-                >
-                  Chuẩn
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTypography(DEFAULT_TYPOGRAPHY);
-                    setFontFamily("palatino");
-                    setCompileNonce((n) => n + 1);
-                  }}
-                  title="Đặt theo mẫu: Pagella 11pt, giãn dòng 1.2 (khớp file PDF biên dịch)"
-                  className="px-1.5 py-0.5 rounded hover:bg-white/10 text-zinc-300"
-                >
-                  Theo mẫu
-                </button>
-              </div>
+              </label>
+            </div>
+
+            <div className="flex items-center gap-1.5 pt-1 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => {
+                  setTypography(STANDARD_TYPOGRAPHY);
+                  setFontFamily("times");
+                  setCompileNonce((n) => n + 1);
+                }}
+                className="flex-1 py-1 rounded-md bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-[11px] text-indigo-200"
+              >
+                Chuẩn
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTypography(DEFAULT_TYPOGRAPHY);
+                  setFontFamily("palatino");
+                  setCompileNonce((n) => n + 1);
+                }}
+                className="flex-1 py-1 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] text-zinc-300"
+              >
+                Theo mẫu
+              </button>
+            </div>
           </div>
         )}
       </div>

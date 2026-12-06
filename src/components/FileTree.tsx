@@ -77,14 +77,14 @@ export function FileTree({
   onRename,
   onRequestDelete,
 }: FileTreeProps) {
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [editingPath, setEditingPath] = useState<string | null>(null);
   const [editingValue, setEditingValue] = useState<string>("");
 
   const tree = useMemo(() => buildTree(files), [files]);
 
   const toggleDir = (path: string) => {
-    setCollapsed((prev) => ({ ...prev, [path]: !prev[path] }));
+    setExpanded((prev) => ({ ...prev, [path]: !prev[path] }));
   };
 
   const startInlineRename = (e: React.MouseEvent, oldPath: string) => {
@@ -101,7 +101,7 @@ export function FileTree({
   };
 
   const renderNode = (node: TreeNode, depth: number): React.ReactNode => {
-    const isCollapsed = collapsed[node.fullPath] ?? false;
+    const isCollapsed = !(expanded[node.fullPath] ?? false);
     const isActive = !node.isDir && node.fullPath === activePath;
     const isEditing = editingPath === node.fullPath;
     const isImage =
@@ -162,19 +162,19 @@ export function FileTree({
               <div className="hidden group-hover:flex items-center gap-1 shrink-0">
                 <button
                   type="button"
+                  aria-label="Đổi tên"
                   onClick={(e) => startInlineRename(e, node.fullPath)}
-                  title="Đổi tên"
                   className="p-0.5 rounded hover:bg-white/10 text-zinc-400 hover:text-white"
                 >
                   <Pencil className="w-3 h-3" />
                 </button>
                 <button
                   type="button"
+                  aria-label="Xóa"
                   onClick={(e) => {
                     e.stopPropagation();
                     onRequestDelete(node.fullPath);
                   }}
-                  title="Xóa"
                   className="p-0.5 rounded hover:bg-red-500/20 text-zinc-400 hover:text-red-300"
                 >
                   <Trash2 className="w-3 h-3" />
@@ -200,18 +200,17 @@ export function FileTree({
         <div className="flex items-center gap-1">
           <button
             type="button"
+            aria-label="Tải tệp lên"
             onClick={() => onOpenUploadModal("upload")}
-            title="Tải tệp lên / Tạo tệp mới"
-            className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md hover:bg-white/8 text-[11px] text-zinc-300 hover:text-white transition"
+            className="p-1 rounded-md hover:bg-white/8 text-indigo-400 hover:text-indigo-300 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
           >
-            <Upload className="w-3.5 h-3.5 text-indigo-400" />
-            <span>Up file</span>
+            <Upload className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
+            aria-label="Tải thư mục lên"
             onClick={() => onOpenUploadModal("folder")}
-            title="Up cả thư mục"
-            className="p-1 rounded-md hover:bg-white/8 text-zinc-400 hover:text-amber-300 transition"
+            className="p-1 rounded-md hover:bg-white/8 text-zinc-400 hover:text-amber-300 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           >
             <FolderUp className="w-3.5 h-3.5" />
           </button>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { FileUp, Merge, X, Sparkles, AlertTriangle, ChevronDown, ChevronRight } from "lucide-react";
 import { parseDocx, buildSectionsFromBlocks, type ParsedDocx, type DocxCoverMetadata, type RawDocxBlock } from "@/lib/docx/parser";
 import {
@@ -84,6 +84,15 @@ export function ImportDocxModal({
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
 
   if (!open) return null;
 
