@@ -27,7 +27,10 @@ export function CodeEditor({
   onChange,
   jumpTarget,
 }: CodeEditorProps) {
-  const extensions = useMemo(() => [StreamLanguage.define(stex)], []);
+  const extensions = useMemo(
+    () => [StreamLanguage.define(stex), EditorView.lineWrapping],
+    []
+  );
   const viewRef = useRef<EditorView | null>(null);
   // Nonce of the last jump this editor actually performed. The jump effect
   // depends on `value` (so a jump to another file still lands after the new

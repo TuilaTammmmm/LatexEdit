@@ -1695,7 +1695,7 @@ function parseFileToBlocks(
               id: `${filePath}#blank-${blockSeq++}`,
               kind: "blank",
               editable: false,
-              html: `<div class="flex-1 flex items-center justify-center min-h-[400px]"><p class="text-zinc-400 italic text-center">This page intentionally left blank.</p></div>`,
+              html: `<div class="flex-1 flex flex-col items-center justify-center min-h-[400px] gap-2"><p class="text-zinc-400 italic text-center">This page intentionally left blank.</p><p class="print:hidden text-[11px] text-zinc-400/90 text-center">Trang trắng tự động sau bìa theo quy chuẩn LaTeX — cuộn xuống để xem nội dung</p></div>`,
               weight: 0,
               source: span,
               rawLatex: "",
@@ -1784,7 +1784,7 @@ function parseFileToBlocks(
           "blank",
           i,
           end,
-          `<div class="flex-1 flex items-center justify-center min-h-[400px]"><p class="text-zinc-400 italic text-center">This page intentionally left blank.</p></div>`,
+          `<div class="flex-1 flex flex-col items-center justify-center min-h-[400px] gap-2"><p class="text-zinc-400 italic text-center">This page intentionally left blank.</p><p class="print:hidden text-[11px] text-zinc-400/90 text-center">Trang trắng tự động sau bìa theo quy chuẩn LaTeX — cuộn xuống để xem nội dung</p></div>`,
           0,
           false,
           { pageBreakBefore: true, isBlankMarker: true }
