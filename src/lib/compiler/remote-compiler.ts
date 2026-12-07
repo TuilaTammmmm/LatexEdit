@@ -77,36 +77,67 @@ export async function compileProjectRemote(
     };
   }
 
-  const resources = files.map((f) => {
-    const isMain = f.path === mainTexPath;
-    if (typeof f.content === "string") {
-      const content =
-        f.path.toLowerCase().endsWith(".tex") ||
-        f.path.toLowerCase().endsWith(".cls")
-          ? prepareTextForRemote(f.content, hasVietnam)
-          : f.content.normalize("NFC");
+  const allTextSources = files
+    .filter((f) => typeof f.content === "string")
+    .map((f) => f.content as string)
+    .join("\n");
+
+  const resources = files
+    .filter((f) => {
+      if (typeof f.content === "string") return true;
+      // Skip unreferenced sample/theme binaries (e.g. DDB.png/ERD.png/RSD.png
+      // from templates) to keep the payload lean and avoid HTTP 413.
+      const base = f.path.split("/").pop() ?? f.path;
+      return allTextSources.includes(f.path) || allTextSources.includes(base);
+    })
+    .map((f) => {
+      const isMain = f.path === mainTexPath;
+      if (typeof f.content === "string") {
+        const content =
+          f.path.toLowerCase().endsWith(".tex") ||
+          f.path.toLowerCase().endsWith(".cls")
+            ? prepareTextForRemote(f.content, hasVietnam)
+            : f.content.normalize("NFC");
+        return {
+          path: f.path,
+          content,
+          ...(isMain ? { main: true } : {}),
+        };
+      }
       return {
         path: f.path,
-        content,
-        ...(isMain ? { main: true } : {}),
+        fileBase64: uint8ToBase64(f.content),
       };
+    });
+
+  const compiler = pf.engine === "xelatex" ? "xelatex" : "pdflatex";
+  const ytResources = resources.map((r) => {
+    const out: Record<string, unknown> = { path: r.path };
+    if ("main" in r && r.main) out.main = true;
+    if ("content" in r && typeof r.content === "string") out.content = r.content;
+    else if ("fileBase64" in r && typeof r.fileBase64 === "string") {
+      out.file = r.fileBase64;
     }
-    return {
-      path: f.path,
-      fileBase64: uint8ToBase64(f.content),
-    };
+    return out;
   });
 
   try {
-    const res = await fetch("/api/compile", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        compiler: pf.engine === "xelatex" ? "xelatex" : "pdflatex",
-        mainTexPath,
-        resources,
-      }),
-    });
+    // Call YtoTech directly from browser (CORS enabled) to bypass Vercel's
+    // 4.5 MB serverless body limit (which caused HTTP 413 on projects with images).
+    let res: Response;
+    try {
+      res = await fetch("https://latex.ytotech.com/builds/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ compiler, resources: ytResources }),
+      });
+    } catch {
+      res = await fetch("/api/compile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ compiler, mainTexPath, resources }),
+      });
+    }
 
     const contentType = res.headers.get("content-type") ?? "";
     if (res.ok && contentType.includes("application/pdf")) {
@@ -122,11 +153,21 @@ export async function compileProjectRemote(
       };
     }
 
-    const errJson = (await res.json().catch(() => ({}))) as {
-      error?: string;
-      log?: string;
-    };
-    const log = errJson.log || errJson.error || `HTTP ${res.status}`;
+    const rawText = await res.text();
+    let errorMsg = `HTTP ${res.status}`;
+    let log = rawText;
+    try {
+      const errJson = JSON.parse(rawText) as {
+        error?: string;
+        logs?: string;
+        log?: string;
+      };
+      if (errJson.error) errorMsg = errJson.error;
+      if (typeof errJson.logs === "string") log = errJson.logs;
+      else if (typeof errJson.log === "string") log = errJson.log;
+    } catch {
+      // keep rawText
+    }
     const logDiags = parseTexLog(log, mainTexPath);
     const diagnostics =
       logDiags.length > 0
@@ -138,7 +179,7 @@ export async function compileProjectRemote(
               severity: "error" as const,
               file: mainTexPath,
               line: 0,
-              message: errJson.error || "Biên dịch từ xa thất bại (xem log).",
+              message: errorMsg || "Biên dịch từ xa thất bại (xem log).",
             },
           ];
 
