@@ -338,10 +338,10 @@ export function ConsoleWorkspace() {
     if (!activeProjectId || pdfCompileStatus.state === "compiling") return;
     setPdfCompileStatus({
       state: "compiling",
-      message: "Đang tải engine TeX (lần đầu ~125 MB, đã tải rồi sẽ nhanh)…",
+      message: "Đang chuẩn bị tệp gửi lên trình biên dịch…",
     });
     try {
-      const { compileProject } = await import("@/lib/compiler/compiler");
+      const { compileProjectRemote } = await import("@/lib/compiler/remote-compiler");
       const inputs: Array<{ path: string; content: string | Uint8Array }> = [];
       for (const f of files) {
         if (f.type === "text" && typeof f.content === "string") {
@@ -353,8 +353,8 @@ export function ConsoleWorkspace() {
           });
         }
       }
-      setPdfCompileStatus({ state: "compiling", message: "Đang biên dịch PDF…" });
-      const outcome = await compileProject(inputs, activeMainFile);
+      setPdfCompileStatus({ state: "compiling", message: "Đang biên dịch PDF trên máy chủ…" });
+      const outcome = await compileProjectRemote(inputs, activeMainFile);
       if (outcome.success && outcome.pdf) {
         const blob = new Blob([outcome.pdf as unknown as BlobPart], {
           type: "application/pdf",
