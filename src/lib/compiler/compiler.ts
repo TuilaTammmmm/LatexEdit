@@ -286,24 +286,49 @@ export async function compileProject(
   });
 
   try {
-    const result = await Promise.race([compilePromise, timeoutPromise]);
+    let result = await Promise.race([compilePromise, timeoutPromise]);
     if (timeoutId) clearTimeout(timeoutId);
-    let log = result.log ?? "";
-    if (Array.isArray(result.logs)) {
-      const extra = result.logs
-        .map((entry) => {
-          const parts: string[] = [];
-          if (entry.log && !log.includes(entry.log.slice(0, 120))) {
-            parts.push(`--- ${entry.cmd} (.log) ---\n${entry.log}`);
-          }
-          if (entry.stderr && !log.includes(entry.stderr)) {
-            parts.push(`--- ${entry.cmd} (stderr) ---\n${entry.stderr}`);
-          }
-          return parts.join("\n");
-        })
-        .filter(Boolean)
-        .join("\n\n");
-      if (extra) log = log ? `${log}\n\n${extra}` : extra;
+    const extractLog = (res: typeof result): string => {
+      let out = res.log ?? "";
+      if (Array.isArray(res.logs)) {
+        const extra = res.logs
+          .map((entry) => {
+            const parts: string[] = [];
+            if (entry.log && !out.includes(entry.log.slice(0, 120))) {
+              parts.push(`--- ${entry.cmd} (.log) ---\n${entry.log}`);
+            }
+            if (entry.stderr && !out.includes(entry.stderr)) {
+              parts.push(`--- ${entry.cmd} (stderr) ---\n${entry.stderr}`);
+            }
+            return parts.join("\n");
+          })
+          .filter(Boolean)
+          .join("\n\n");
+        if (extra) out = out ? `${out}\n\n${extra}` : extra;
+      }
+      return out;
+    };
+    let log = extractLog(result);
+    // When biber/bibtex aborts after pass 1 fails in batchmode, busytex never
+    // runs the final nonstopmode pass so LOG: is empty. Re-run one single
+    // nonstopmode pass (biber/rerun off) to capture the real TeX error line.
+    if ((!result.success || !result.pdf) && !/^!\s+/m.test(log) && (pf.needsBiber || pf.needsBibtex)) {
+      try {
+        const diagResult = await engine.compile({
+          input: prepareText(mainTexPath, stripUnusedBabelPortuguese(mainTex)),
+          mainTexPath,
+          bibtex: false,
+          biber: false,
+          makeindex: false,
+          rerun: false,
+          verbose: "info",
+          additionalFiles,
+        });
+        const diagLog = extractLog(diagResult);
+        if (diagLog) log = diagLog;
+      } catch {
+        // keep original log if diagnostic pass throws
+      }
     }
     const logDiags = parseTexLog(log, mainTexPath);
     return {
