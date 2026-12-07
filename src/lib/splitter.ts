@@ -194,6 +194,8 @@ const TEMPLATE_AUTO_GENERATED_KEYWORDS = [
   "mục lục",
   "danh sách bảng biểu",
   "danh sách hình vẽ",
+  "danh mục bảng",
+  "danh mục hình",
   // NOTE: "danh mục từ viết tắt" is deliberately NOT here — its content is
   // converted to \newacronym entries in Matter/05-Acronyms.tex instead of
   // being dropped (the template's stale glossary for another subject would
@@ -212,6 +214,8 @@ const STANDALONE_AUTO_GENERATED_KEYWORDS = [
   "mục lục",
   "danh sách bảng biểu",
   "danh sách hình vẽ",
+  "danh mục bảng",
+  "danh mục hình",
 ];
 
 const UNNUMBERED_MATTER_KEYWORDS = [

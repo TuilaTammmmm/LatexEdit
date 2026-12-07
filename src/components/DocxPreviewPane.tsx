@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Search, ChevronsUp } from "lucide-react";
+import { Search, ChevronsUp, X } from "lucide-react";
 import type {
   BlockRoleOverride,
   DocxRun,
@@ -9,6 +9,7 @@ import type {
   ExtractedMedia,
   RawDocxBlock,
 } from "@/lib/docx/parser";
+import { detectAutoCodeIndices } from "@/lib/docx/code-detect";
 
 export type HeadingOverrideLevel = 0 | 1 | 2 | 3 | 4;
 
@@ -167,6 +168,7 @@ interface PreviewBlockRowProps {
   level: HeadingOverrideLevel;
   role: BlockRoleOverride | undefined;
   isAutoCover: boolean;
+  isAutoCode: boolean;
   isSelected: boolean;
   registerRef: (blockIndex: number, el: HTMLDivElement | null) => void;
   onSelectBlock: (blockIndex: number) => void;
@@ -183,6 +185,7 @@ const PreviewBlockRow = React.memo(function PreviewBlockRow({
   level,
   role,
   isAutoCover,
+  isAutoCode,
   isSelected,
   registerRef,
   onSelectBlock,
@@ -247,10 +250,28 @@ const PreviewBlockRow = React.memo(function PreviewBlockRow({
         H4
       </span>
     );
+  } else if (isAutoCode) {
+    badge = (
+      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-zinc-800 text-emerald-300 border border-emerald-500/40">
+        Code*
+      </span>
+    );
   } else if (isAutoCover) {
     badge = (
       <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200">
         Bìa*
+      </span>
+    );
+  } else if (block.type === "image") {
+    badge = (
+      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-100 text-sky-800 border border-sky-300">
+        Hình
+      </span>
+    );
+  } else if (block.type === "table") {
+    badge = (
+      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-violet-100 text-violet-800 border border-violet-300">
+        Bảng
       </span>
     );
   } else if (block.type === "paragraph" && block.confidence === "suspect") {
@@ -261,13 +282,15 @@ const PreviewBlockRow = React.memo(function PreviewBlockRow({
     );
   }
 
+  const effectiveCode = role === "code" || (role === undefined && level === 0 && isAutoCode);
+
   const rowBg = isSelected
-    ? "ring-2 ring-indigo-500 bg-indigo-50/70"
+    ? "z-40 ring-2 ring-indigo-500 bg-indigo-50/70"
     : role === "cover" || isAutoCover
       ? "bg-amber-50/60 border-l-4 border-amber-400"
       : role === "skip"
         ? "bg-red-50/40 opacity-50 line-through"
-        : role === "code"
+        : effectiveCode
           ? "bg-zinc-900 text-zinc-100 border-l-4 border-emerald-500 font-mono"
           : role === "quote"
             ? "bg-purple-50/50 border-l-4 border-purple-400 italic"
@@ -287,7 +310,11 @@ const PreviewBlockRow = React.memo(function PreviewBlockRow({
     <div
       ref={(el) => registerRef(block.blockIndex, el)}
       onClick={() => onSelectBlock(block.blockIndex)}
-      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 40px" }}
+      style={
+        isSelected
+          ? undefined
+          : { contentVisibility: "auto", containIntrinsicSize: "auto 40px" }
+      }
       className={`relative group rounded px-2 py-1.5 cursor-pointer transition ${rowBg}`}
     >
       <div className="flex items-start gap-2">
@@ -307,7 +334,7 @@ const PreviewBlockRow = React.memo(function PreviewBlockRow({
                   ? "text-center"
                   : ""
               } ${
-                role === "code"
+                effectiveCode
                   ? "font-mono text-xs text-emerald-200 whitespace-pre-wrap"
                   : level === 1
                     ? "text-base font-bold text-indigo-950"
@@ -320,7 +347,7 @@ const PreviewBlockRow = React.memo(function PreviewBlockRow({
                           : "text-zinc-800"
               }`}
             >
-              {role === "code"
+              {effectiveCode
                 ? block.plainText
                 : renderRuns(block.runs, mediaUrls)}
             </p>
@@ -380,35 +407,38 @@ const PreviewBlockRow = React.memo(function PreviewBlockRow({
       {/* Floating quick-action popup when block is selected (never pushes content down) */}
       {isSelected && (
         <div
-          className="absolute left-14 top-full mt-1 z-30 flex flex-wrap items-center gap-1 p-1.5 rounded-lg bg-white border border-indigo-300 shadow-xl max-w-[calc(100%-3.5rem)]"
+          className="absolute left-16 top-full mt-1.5 z-30 flex flex-wrap items-center gap-1 px-2 py-1.5 rounded-xl bg-white/95 backdrop-blur-md border border-indigo-200 shadow-2xl ring-1 ring-black/5 max-w-[calc(100%-4rem)]"
           onClick={(e) => e.stopPropagation()}
         >
-          {isHeadingCapable &&
-            ([1, 2, 3, 4, 0] as const).map((lv) => (
-              <button
-                key={lv}
-                type="button"
-                onClick={() => {
-                  if (role) onSetBlockRole(block.blockIndex, undefined);
-                  onSetHeadingLevel(block.blockIndex, lv);
-                }}
-                className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
-                  !role && level === lv
-                    ? "bg-indigo-600 text-white"
-                    : "bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-100"
-                }`}
-              >
-                {lv === 0 ? "Thường" : `H${lv}`}
-              </button>
-            ))}
+          {isHeadingCapable && (
+            <div className="flex items-center gap-0.5 pr-1.5 mr-0.5 border-r border-zinc-200">
+              {([1, 2, 3, 4, 0] as const).map((lv) => (
+                <button
+                  key={lv}
+                  type="button"
+                  onClick={() => {
+                    if (role) onSetBlockRole(block.blockIndex, undefined);
+                    onSetHeadingLevel(block.blockIndex, lv);
+                  }}
+                  className={`px-2 py-1 rounded-md text-[10px] font-semibold transition cursor-pointer ${
+                    !role && level === lv
+                      ? "bg-indigo-600 text-white shadow-xs"
+                      : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
+                  }`}
+                >
+                  {lv === 0 ? "Thường" : `H${lv}`}
+                </button>
+              ))}
+            </div>
+          )}
           {!isHeadingCapable && (
             <button
               type="button"
               onClick={() => onSetBlockRole(block.blockIndex, undefined)}
-              className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+              className={`px-2 py-1 rounded-md text-[10px] font-semibold transition cursor-pointer ${
                 !role
-                  ? "bg-indigo-600 text-white"
-                  : "bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-100"
+                  ? "bg-indigo-600 text-white shadow-xs"
+                  : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
               }`}
             >
               Giữ nội dung
@@ -422,10 +452,10 @@ const PreviewBlockRow = React.memo(function PreviewBlockRow({
                 role === "cover" ? undefined : "cover"
               )
             }
-            className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+            className={`px-2 py-1 rounded-md text-[10px] font-semibold transition cursor-pointer ${
               role === "cover"
-                ? "bg-amber-500 text-white"
-                : "bg-white border border-amber-300 text-amber-800 hover:bg-amber-50"
+                ? "bg-amber-500 text-white shadow-xs"
+                : "bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100"
             }`}
           >
             Thông tin bìa
@@ -440,10 +470,10 @@ const PreviewBlockRow = React.memo(function PreviewBlockRow({
                     role === "quote" ? undefined : "quote"
                   )
                 }
-                className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+                className={`px-2 py-1 rounded-md text-[10px] font-semibold transition cursor-pointer ${
                   role === "quote"
-                    ? "bg-purple-600 text-white"
-                    : "bg-white border border-purple-300 text-purple-800 hover:bg-purple-50"
+                    ? "bg-purple-600 text-white shadow-xs"
+                    : "bg-purple-50 text-purple-800 border border-purple-200 hover:bg-purple-100"
                 }`}
               >
                 Trích dẫn
@@ -456,10 +486,10 @@ const PreviewBlockRow = React.memo(function PreviewBlockRow({
                     role === "caption" ? undefined : "caption"
                   )
                 }
-                className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+                className={`px-2 py-1 rounded-md text-[10px] font-semibold transition cursor-pointer ${
                   role === "caption"
-                    ? "bg-cyan-600 text-white"
-                    : "bg-white border border-cyan-300 text-cyan-800 hover:bg-cyan-50"
+                    ? "bg-cyan-600 text-white shadow-xs"
+                    : "bg-cyan-50 text-cyan-800 border border-cyan-200 hover:bg-cyan-100"
                 }`}
               >
                 Chú thích
@@ -474,10 +504,10 @@ const PreviewBlockRow = React.memo(function PreviewBlockRow({
                 role === "code" ? undefined : "code"
               )
             }
-            className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+            className={`px-2 py-1 rounded-md text-[10px] font-semibold transition cursor-pointer ${
               role === "code"
-                ? "bg-emerald-600 text-white"
-                : "bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50"
+                ? "bg-emerald-600 text-white shadow-xs"
+                : "bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100"
             }`}
           >
             Code
@@ -490,10 +520,10 @@ const PreviewBlockRow = React.memo(function PreviewBlockRow({
                 role === "skip" ? undefined : "skip"
               )
             }
-            className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+            className={`px-2 py-1 rounded-md text-[10px] font-semibold transition cursor-pointer ${
               role === "skip"
-                ? "bg-red-600 text-white"
-                : "bg-white border border-red-300 text-red-700 hover:bg-red-50"
+                ? "bg-red-600 text-white shadow-xs"
+                : "bg-red-50 text-red-700 border border-red-200 hover:bg-red-100"
             }`}
           >
             Bỏ qua
@@ -554,6 +584,11 @@ export function DocxPreviewPane({
     }
   }, [selectedBlockIndex, scrollTrigger]);
 
+  const autoCodeIndices = useMemo(
+    () => detectAutoCodeIndices(rawBlocks),
+    [rawBlocks]
+  );
+
   const trimmedQuery = searchQuery.trim().toLowerCase();
   const visibleBlocks = useMemo(() => {
     if (!trimmedQuery) return rawBlocks;
@@ -563,11 +598,12 @@ export function DocxPreviewPane({
   }, [rawBlocks, trimmedQuery]);
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden">
+    <div className="flex flex-col h-full min-h-0 bg-[#14161e] border border-white/10 rounded-xl overflow-hidden shadow-xl">
       {/* Top toolbar */}
-      <div className="px-3 py-2 border-b border-zinc-800 bg-zinc-900/90 flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium text-zinc-200">
-          Word Preview ({rawBlocks.length} khối)
+      <div className="px-3.5 py-2 border-b border-white/10 bg-[#101218] flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-zinc-200 tracking-tight">
+          Word Preview{" "}
+          <span className="text-zinc-500 font-normal">({rawBlocks.length} khối)</span>
         </span>
         <div className="relative flex-1 min-w-[160px] max-w-xs">
           <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -576,44 +612,60 @@ export function DocxPreviewPane({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Tìm trong Word..."
-            className="w-full bg-zinc-950 border border-zinc-700 rounded pl-8 pr-2.5 py-1 text-xs text-zinc-100 placeholder:text-zinc-500"
+            className="w-full bg-zinc-950/90 border border-white/10 focus:border-indigo-500/60 focus:ring-2 focus:ring-indigo-500/20 rounded-lg pl-8 pr-7 py-1 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none transition"
           />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              aria-label="Xóa tìm kiếm"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
         </div>
         <button
           type="button"
           onClick={() =>
             containerRef.current?.scrollTo({ top: 0, behavior: "smooth" })
           }
-          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-[11px] text-zinc-300"
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-medium text-zinc-300 transition cursor-pointer"
         >
           <ChevronsUp className="w-3 h-3" />
           Đầu trang
         </button>
-        <div className="ml-auto hidden sm:flex items-center gap-1 text-[10px]">
-          <span className="px-1.5 py-0.5 rounded bg-indigo-600/20 text-indigo-300 border border-indigo-500/30">
+        <div className="ml-auto hidden xl:flex items-center gap-1 text-[10px]">
+          <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">
             H1–H4
           </span>
-          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+          <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/25">
             Bìa
           </span>
-          <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+          <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
             Code
           </span>
-          <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">
+          <span className="px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/25">
             Trích dẫn
           </span>
-          <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/30">
+          <span className="px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/25">
+            Hình
+          </span>
+          <span className="px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-300 border border-violet-500/25">
+            Bảng
+          </span>
+          <span className="px-2 py-0.5 rounded-full bg-red-500/15 text-red-300 border border-red-500/25">
             Bỏ qua
           </span>
         </div>
       </div>
 
-      {/* Scrollable paper-like document view */}
+      {/* Scrollable A4 paper-like document view */}
       <div
         ref={containerRef}
-        className="flex-1 overflow-y-auto p-3 sm:p-4 bg-zinc-950"
+        className="flex-1 overflow-y-auto p-4 sm:p-6 bg-[#181a22]"
       >
-        <div className="bg-white text-zinc-900 rounded-md shadow-lg p-4 sm:p-6 space-y-1 min-h-full">
+        <div className="max-w-[794px] mx-auto bg-white text-zinc-900 rounded-sm shadow-2xl px-8 sm:px-12 py-8 sm:py-10 space-y-1 min-h-[1123px]">
           {visibleBlocks.length === 0 && (
             <div className="text-center py-12 text-xs text-zinc-500">
               Không tìm thấy nội dung khớp &ldquo;{searchQuery}&rdquo;.
@@ -631,6 +683,7 @@ export function DocxPreviewPane({
               block.blockIndex <= autoCoverEndBlockIndex &&
               role === undefined &&
               level === 0;
+            const isAutoCode = autoCodeIndices.has(block.blockIndex);
             return (
               <PreviewBlockRow
                 key={block.blockIndex}
@@ -639,6 +692,7 @@ export function DocxPreviewPane({
                 level={level}
                 role={role}
                 isAutoCover={isAutoCover}
+                isAutoCode={isAutoCode}
                 isSelected={selectedBlockIndex === block.blockIndex}
                 registerRef={registerRef}
                 onSelectBlock={onSelectBlock}

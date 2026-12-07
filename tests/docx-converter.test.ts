@@ -1164,4 +1164,21 @@ describe("docx-to-latex converter", () => {
     expect(tex).toContain("PRIMARY KEY (MaHoSo, MaDichVu),");
     expect(tex).toContain("\\end{lstlisting}");
   });
+
+  it("merges consecutive manual codeBlocks into one lstlisting", () => {
+    const section: DocxSection = {
+      id: "sec-1",
+      title: "SQL",
+      level: 1,
+      blocks: [
+        { type: "codeBlock", lines: ["INSERT INTO LuotKham VALUES"] },
+        { type: "codeBlock", lines: ["('LK001', N'Đã hoàn tất', '2025-11-01'),"] },
+        { type: "codeBlock", lines: ["('LK002', N'Đã hoàn tất', '2025-11-01');"] },
+      ],
+    };
+    const tex = emitSectionLatex(section);
+    expect(tex.match(/\\begin\{lstlisting\}\[language=SQL\]/g)?.length).toBe(1);
+    expect(tex).toContain("('LK001', N'Đã hoàn tất', '2025-11-01'),");
+    expect(tex).toContain("('LK002', N'Đã hoàn tất', '2025-11-01');");
+  });
 });

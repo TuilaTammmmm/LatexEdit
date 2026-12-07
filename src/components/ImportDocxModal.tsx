@@ -15,6 +15,8 @@ import {
   HelpCircle,
   ArrowRight,
   ArrowLeft,
+  Image as ImageIcon,
+  Table2,
 } from "lucide-react";
 import {
   parseDocx,
@@ -40,6 +42,7 @@ import {
   rawBlockPlainText,
   type HeadingOverrideLevel,
 } from "./DocxPreviewPane";
+import { detectAutoCodeIndices } from "@/lib/docx/code-detect";
 
 interface ImportDocxModalProps {
   open: boolean;
@@ -54,8 +57,8 @@ interface ImportDocxModalProps {
   }) => Promise<void>;
 }
 
-type LeftFilter = "headers" | "tagged" | "short" | "all";
-type LeftTab = "picker" | "variables" | "latex";
+type LeftFilter = "headers" | "tagged" | "media_tables" | "short" | "all";
+type LeftTab = "picker" | "variables" | "figures_tables" | "latex";
 type RightPaneOverride = Partial<
   Pick<SplitSectionItem, "included" | "targetPath" | "kind">
 >;
@@ -407,6 +410,11 @@ export function ImportDocxModal({
       ? rawBlocks.find((b) => b.blockIndex === selectedBlockIndex) ?? null
       : null;
 
+  const autoCodeIndices = useMemo(
+    () => detectAutoCodeIndices(rawBlocks),
+    [rawBlocks]
+  );
+
   const autoCoverEndBlockIndex = useMemo(() => {
     if (!parsed || splitItems.length === 0) return undefined;
     const first = splitItems[0];
@@ -418,9 +426,27 @@ export function ImportDocxModal({
     return undefined;
   }, [parsed, splitItems, rawBlocks]);
 
+  const imageBlocks = useMemo(
+    () =>
+      rawBlocks.filter(
+        (b): b is Extract<RawDocxBlock, { type: "image" }> => b.type === "image"
+      ),
+    [rawBlocks]
+  );
+  const tableBlocks = useMemo(
+    () =>
+      rawBlocks.filter(
+        (b): b is Extract<RawDocxBlock, { type: "table" }> => b.type === "table"
+      ),
+    [rawBlocks]
+  );
+
   const leftRows = useMemo(() => {
     return rawBlocks.filter((b) => {
       const role = blockRoleOverrides[b.blockIndex];
+      if (leftFilter === "media_tables") {
+        return b.type === "image" || b.type === "table";
+      }
       if (leftFilter === "tagged") {
         return (
           role !== undefined || headingOverrides[b.blockIndex] !== undefined
@@ -461,16 +487,18 @@ export function ImportDocxModal({
   const activeTourStep = tourOpen ? TOUR_STEPS[tourStep] : null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-zinc-950 flex flex-col text-zinc-100">
+    <div className="fixed inset-0 z-50 bg-[#0b0d12] flex flex-col text-zinc-100">
       {/* Full-screen Studio Header + Compact Config Bar */}
       <div
-        className={`px-4 py-2.5 border-b border-zinc-800 bg-zinc-900 flex flex-wrap items-center gap-3 shrink-0 ${
+        className={`px-4 py-2.5 border-b border-white/10 bg-[#101218] flex flex-wrap items-center gap-3 shrink-0 ${
           activeTourStep?.target === "top" ? "ring-2 ring-indigo-500" : ""
         }`}
       >
-        <div className="flex items-center gap-2 mr-2">
-          <Sparkles className="w-4 h-4 text-indigo-400" />
-          <h2 className="font-semibold text-sm whitespace-nowrap">
+        <div className="flex items-center gap-2 mr-1">
+          <span className="p-1.5 rounded-lg bg-indigo-500/15 border border-indigo-400/30">
+            <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+          </span>
+          <h2 className="font-semibold text-sm tracking-tight whitespace-nowrap">
             Word → LaTeX Studio
           </h2>
         </div>
@@ -480,7 +508,7 @@ export function ImportDocxModal({
             value={selectedTemplateId}
             onChange={(e) => handleTemplateChange(e.target.value)}
             title="Mẫu cấu trúc (Template)"
-            className="bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1.5 text-xs text-zinc-100 max-w-[260px]"
+            className="bg-zinc-950/90 border border-white/10 focus:border-indigo-500/60 focus:ring-2 focus:ring-indigo-500/20 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 max-w-[260px] outline-none transition"
           >
             <option value="">
               Không dùng template (main.tex + Chapters/)
@@ -497,11 +525,11 @@ export function ImportDocxModal({
             value={projectName}
             onChange={(e) => setProjectName(e.target.value)}
             placeholder="Tên dự án..."
-            className="bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1.5 text-xs text-zinc-100 w-44 sm:w-56"
+            className="bg-zinc-950/90 border border-white/10 focus:border-indigo-500/60 focus:ring-2 focus:ring-indigo-500/20 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 w-44 sm:w-56 outline-none transition"
           />
 
           {parsed && (
-            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-zinc-700 hover:border-indigo-500 bg-zinc-950 cursor-pointer text-xs text-zinc-200 transition">
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/10 hover:border-indigo-400/50 bg-white/5 hover:bg-white/10 cursor-pointer text-xs font-medium text-zinc-200 transition">
               <FileUp className="w-3.5 h-3.5 text-indigo-400" />
               <span>Đổi file .docx</span>
               <input
@@ -521,7 +549,7 @@ export function ImportDocxModal({
           <button
             type="button"
             onClick={openTour}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 text-indigo-300 border border-zinc-700"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-200 border border-indigo-400/30 transition cursor-pointer"
           >
             <HelpCircle className="w-3.5 h-3.5" />
             Hướng dẫn
@@ -529,7 +557,7 @@ export function ImportDocxModal({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-zinc-300 border border-white/10 transition cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
             Đóng
@@ -574,7 +602,7 @@ export function ImportDocxModal({
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 overflow-hidden relative">
           {/* LEFT PANE: Bảng chọn & Cấu hình */}
           <div
-            className={`lg:col-span-5 xl:col-span-4 flex flex-col min-h-0 bg-zinc-900/70 border border-zinc-800 rounded-lg overflow-hidden ${
+            className={`lg:col-span-5 xl:col-span-4 flex flex-col min-h-0 bg-[#12141c] border border-white/10 rounded-xl overflow-hidden shadow-xl ${
               activeTourStep &&
               (activeTourStep.target === "picker" ||
                 activeTourStep.target === "variables" ||
@@ -584,26 +612,26 @@ export function ImportDocxModal({
             }`}
           >
             {/* Left Tabs */}
-            <div className="flex items-center border-b border-zinc-800 bg-zinc-900 px-2 pt-1.5 gap-1 shrink-0">
+            <div className="flex flex-wrap items-center border-b border-white/10 bg-[#101218] p-1.5 gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => setLeftTab("picker")}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border-b-2 transition ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition cursor-pointer ${
                   leftTab === "picker"
-                    ? "border-indigo-500 text-indigo-300"
-                    : "border-transparent text-zinc-400 hover:text-zinc-200"
+                    ? "bg-indigo-500/20 text-indigo-200 border border-indigo-400/30 shadow-xs"
+                    : "text-zinc-400 hover:text-zinc-200 hover:bg-white/5 border border-transparent"
                 }`}
               >
                 <BookOpen className="w-3.5 h-3.5" />
-                Bảng chọn mục
+                Bảng chọn
               </button>
               <button
                 type="button"
                 onClick={() => setLeftTab("variables")}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border-b-2 transition ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition cursor-pointer ${
                   leftTab === "variables"
-                    ? "border-indigo-500 text-indigo-300"
-                    : "border-transparent text-zinc-400 hover:text-zinc-200"
+                    ? "bg-indigo-500/20 text-indigo-200 border border-indigo-400/30 shadow-xs"
+                    : "text-zinc-400 hover:text-zinc-200 hover:bg-white/5 border border-transparent"
                 }`}
               >
                 <FileText className="w-3.5 h-3.5" />
@@ -611,15 +639,27 @@ export function ImportDocxModal({
               </button>
               <button
                 type="button"
+                onClick={() => setLeftTab("figures_tables")}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition cursor-pointer ${
+                  leftTab === "figures_tables"
+                    ? "bg-indigo-500/20 text-indigo-200 border border-indigo-400/30 shadow-xs"
+                    : "text-zinc-400 hover:text-zinc-200 hover:bg-white/5 border border-transparent"
+                }`}
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                Hình &amp; Bảng ({imageBlocks.length}/{tableBlocks.length})
+              </button>
+              <button
+                type="button"
                 onClick={() => setLeftTab("latex")}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border-b-2 transition ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition cursor-pointer ${
                   leftTab === "latex"
-                    ? "border-indigo-500 text-indigo-300"
-                    : "border-transparent text-zinc-400 hover:text-zinc-200"
+                    ? "bg-indigo-500/20 text-indigo-200 border border-indigo-400/30 shadow-xs"
+                    : "text-zinc-400 hover:text-zinc-200 hover:bg-white/5 border border-transparent"
                 }`}
               >
                 <Layers className="w-3.5 h-3.5" />
-                File LaTeX ({splitItems.length})
+                LaTeX ({splitItems.length})
               </button>
             </div>
 
@@ -675,7 +715,11 @@ export function ImportDocxModal({
                                 selectedBlock,
                                 headingOverrides
                               );
-                              const active = !role && curLevel === lv;
+                              const isAutoCode =
+                                role === undefined &&
+                                curLevel === 0 &&
+                                autoCodeIndices.has(selectedBlock.blockIndex);
+                              const active = !role && !isAutoCode && curLevel === lv;
                               return (
                                 <button
                                   key={lv}
@@ -735,9 +779,14 @@ export function ImportDocxModal({
                               ["skip", "Bỏ qua", "bg-red-600", "text-red-300"],
                             ] as Array<[BlockRoleOverride, string, string, string]>
                           ).map(([rKey, rLabel, activeBg, textCls]) => {
-                            const isActive =
-                              blockRoleOverrides[selectedBlock.blockIndex] ===
-                              rKey;
+                            const explicitRole =
+                              blockRoleOverrides[selectedBlock.blockIndex];
+                            const isAutoCode =
+                              rKey === "code" &&
+                              explicitRole === undefined &&
+                              effectiveHeadingLevel(selectedBlock, headingOverrides) === 0 &&
+                              autoCodeIndices.has(selectedBlock.blockIndex);
+                            const isActive = explicitRole === rKey || isAutoCode;
                             return (
                               <button
                                 key={rKey}
@@ -800,6 +849,7 @@ export function ImportDocxModal({
                     {(
                       [
                         ["headers", "Headers & Nghi ngờ"],
+                        ["media_tables", "Hình & Bảng"],
                         ["tagged", "Đã gắn tag"],
                         ["short", "Dòng ngắn"],
                         ["all", "Tất cả"],
@@ -872,9 +922,20 @@ export function ImportDocxModal({
                                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-900/60 text-red-300">
                                   Bỏ qua
                                 </span>
-                              ) : role === "code" ? (
+                              ) : role === "code" ||
+                                (role === undefined &&
+                                  level === 0 &&
+                                  autoCodeIndices.has(b.blockIndex)) ? (
                                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-900/60 text-emerald-300">
-                                  Code
+                                  {role === "code" ? "Code" : "Code*"}
+                                </span>
+                              ) : b.type === "image" ? (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-900/60 text-sky-300">
+                                  Hình
+                                </span>
+                              ) : b.type === "table" ? (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-violet-900/60 text-violet-300">
+                                  Bảng
                                 </span>
                               ) : role === "quote" ? (
                                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-900/60 text-purple-300">
@@ -907,6 +968,178 @@ export function ImportDocxModal({
                     })}
                   </div>
                 </>
+              )}
+
+              {leftTab === "figures_tables" && (
+                <div className="space-y-4">
+                  {/* List 1: Hình vẽ */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-300">
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>Danh sách Hình vẽ ({imageBlocks.length})</span>
+                    </div>
+                    {imageBlocks.length === 0 ? (
+                      <p className="text-[11px] text-zinc-500 px-1">
+                        Không có hình ảnh nào trong file Word.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {imageBlocks.map((img, i) => {
+                          const pos = rawBlocks.findIndex(
+                            (x) => x.blockIndex === img.blockIndex
+                          );
+                          const next = pos >= 0 ? rawBlocks[pos + 1] : undefined;
+                          const nextText =
+                            next && next.type === "paragraph"
+                              ? next.plainText.trim()
+                              : "";
+                          const hasCap =
+                            next &&
+                            next.type === "paragraph" &&
+                            (blockRoleOverrides[next.blockIndex] === "caption" ||
+                              /^Hình\s+[\d.]+\s*[:.]/i.test(nextText));
+                          const role = blockRoleOverrides[img.blockIndex];
+                          return (
+                            <div
+                              key={img.blockIndex}
+                              onClick={() => selectAndScroll(img.blockIndex)}
+                              className={`cursor-pointer rounded-md px-2.5 py-2 text-xs border transition ${
+                                selectedBlockIndex === img.blockIndex
+                                  ? "bg-sky-950/40 border-sky-500"
+                                  : "bg-zinc-950 border-zinc-800 hover:border-zinc-700"
+                              } ${role === "skip" ? "opacity-50" : ""}`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-medium text-sky-200 truncate">
+                                  Hình {i + 1} · {img.path}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleBlockRole(
+                                      img.blockIndex,
+                                      role === "skip" ? undefined : "skip"
+                                    );
+                                  }}
+                                  className={`px-1.5 py-0.5 rounded text-[10px] ${
+                                    role === "skip"
+                                      ? "bg-red-600 text-white"
+                                      : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                                  }`}
+                                >
+                                  {role === "skip" ? "Đã bỏ" : "Bỏ qua"}
+                                </button>
+                              </div>
+                              <div className="mt-1 text-[11px] text-zinc-400 truncate">
+                                {hasCap
+                                  ? nextText
+                                  : "Chưa có chú thích (gắn tag 'Chú thích' cho dòng dưới hình)"}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* List 2: Bảng biểu */}
+                  <div className="space-y-1.5 pt-2 border-t border-zinc-800">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-violet-300">
+                      <Table2 className="w-3.5 h-3.5" />
+                      <span>Danh sách Bảng biểu ({tableBlocks.length})</span>
+                    </div>
+                    {tableBlocks.length === 0 ? (
+                      <p className="text-[11px] text-zinc-500 px-1">
+                        Không có bảng biểu nào trong file Word.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {tableBlocks.map((tbl, i) => {
+                          const pos = rawBlocks.findIndex(
+                            (x) => x.blockIndex === tbl.blockIndex
+                          );
+                          const prev = pos > 0 ? rawBlocks[pos - 1] : undefined;
+                          const prevText =
+                            prev && prev.type === "paragraph"
+                              ? prev.plainText.trim()
+                              : "";
+                          const hasCap =
+                            prev &&
+                            prev.type === "paragraph" &&
+                            (blockRoleOverrides[prev.blockIndex] === "caption" ||
+                              /^Bảng\s+[\d.]+\s*[:.]/i.test(prevText));
+                          const firstRow = tbl.rows[0]?.cells
+                            .map((c) =>
+                              c.runs
+                                .filter((r) => r.type === "text")
+                                .map((r) => r.text ?? "")
+                                .join("")
+                            )
+                            .join(" | ")
+                            .trim();
+                          const role = blockRoleOverrides[tbl.blockIndex];
+                          return (
+                            <div
+                              key={tbl.blockIndex}
+                              onClick={() => selectAndScroll(tbl.blockIndex)}
+                              className={`cursor-pointer rounded-md px-2.5 py-2 text-xs border transition ${
+                                selectedBlockIndex === tbl.blockIndex
+                                  ? "bg-violet-950/40 border-violet-500"
+                                  : "bg-zinc-950 border-zinc-800 hover:border-zinc-700"
+                              } ${role === "skip" ? "opacity-50" : ""}`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-medium text-violet-200 truncate">
+                                  Bảng {i + 1} ({tbl.rows.length} dòng)
+                                </span>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleBlockRole(
+                                        tbl.blockIndex,
+                                        role === "cover" ? undefined : "cover"
+                                      );
+                                    }}
+                                    className={`px-1.5 py-0.5 rounded text-[10px] ${
+                                      role === "cover"
+                                        ? "bg-amber-600 text-white"
+                                        : "bg-zinc-800 text-amber-300 hover:bg-zinc-700"
+                                    }`}
+                                  >
+                                    Bìa
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleBlockRole(
+                                        tbl.blockIndex,
+                                        role === "skip" ? undefined : "skip"
+                                      );
+                                    }}
+                                    className={`px-1.5 py-0.5 rounded text-[10px] ${
+                                      role === "skip"
+                                        ? "bg-red-600 text-white"
+                                        : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                                    }`}
+                                  >
+                                    {role === "skip" ? "Đã bỏ" : "Bỏ qua"}
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="mt-1 text-[11px] text-zinc-300 truncate">
+                                {hasCap ? prevText : firstRow || "(bảng trống)"}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
               )}
 
               {leftTab === "variables" && (
@@ -1280,7 +1513,7 @@ export function ImportDocxModal({
       )}
 
       {/* Footer */}
-      <div className="px-4 py-2.5 border-t border-zinc-800 flex items-center justify-between gap-2 shrink-0 bg-zinc-900">
+      <div className="px-4 py-2.5 border-t border-white/10 flex items-center justify-between gap-2 shrink-0 bg-[#101218]">
         <div className="text-[11px] text-zinc-400">
           {parsed
             ? `${splitItems.filter((i) => i.included).length}/${splitItems.length} phần sẽ được xuất · ${parsed.media.length} hình ảnh`
@@ -1290,7 +1523,7 @@ export function ImportDocxModal({
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300"
+            className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-zinc-300 border border-white/10 transition cursor-pointer"
           >
             Hủy
           </button>
@@ -1298,7 +1531,7 @@ export function ImportDocxModal({
             type="button"
             disabled={!parsed || loading}
             onClick={handleConfirm}
-            className="px-4 py-1.5 rounded text-xs font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white"
+            className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white shadow-lg shadow-indigo-600/25 transition cursor-pointer"
           >
             {loading ? "Đang xử lý..." : "Tạo bộ file LaTeX"}
           </button>

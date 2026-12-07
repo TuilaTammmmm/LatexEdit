@@ -2809,10 +2809,11 @@ function paginateStructuredBlocks(
             : entry.chapterNum
               ? `${entry.chapterNum}. ${entry.title}`
               : entry.title;
+          const cleanLabel = label.replace(/\\([&%_#$])/g, "$1");
           return (
             `<a href="#${entry.id}" class="flex items-baseline justify-between gap-2 py-1 hover:underline text-zinc-800 ${indent}">` +
-            `<span class="shrink-0">${escapeHtml(label)}</span>` +
-            `<span class="flex-1 border-b border-dotted border-zinc-400 mx-1"></span>` +
+            `<span class="min-w-0 break-words">${escapeHtml(cleanLabel)}</span>` +
+            `<span class="flex-1 min-w-[16px] border-b border-dotted border-zinc-400 mx-1"></span>` +
             `<span class="shrink-0 text-xs text-zinc-600 font-mono">${entry.pageNum}</span>` +
             `</a>`
           );
@@ -2891,8 +2892,8 @@ export function renderStructuredPreview(
         const pageNum = pageOf.get(b.id) ?? 0;
         return (
           `<div class="flex items-baseline justify-between gap-2 py-1 text-zinc-800">` +
-          `<span class="shrink-0">${b.caption}</span>` +
-          `<span class="flex-1 border-b border-dotted border-zinc-400 mx-1"></span>` +
+          `<span class="min-w-0 break-words">${b.caption}</span>` +
+          `<span class="flex-1 min-w-[16px] border-b border-dotted border-zinc-400 mx-1"></span>` +
           `<span class="shrink-0 text-xs text-zinc-600 font-mono">${pageNum}</span>` +
           `</div>`
         );

@@ -1,5 +1,11 @@
 import { escapeLatex } from "./escape";
 import { docBlockText, type DocxBlock, type DocxRun, type DocxSection, type DocxTableCell, type DocxTableRow } from "./parser";
+import {
+  CODE_LANGUAGE_LABELS,
+  CODE_START_KEYWORDS,
+  codeRunLanguage,
+  isCodeLine,
+} from "./code-detect";
 
 function emitRuns(runs: DocxRun[], dims?: Map<string, { width: number; height: number }>): string {
   return runs
@@ -51,56 +57,6 @@ function emitRuns(runs: DocxRun[], dims?: Map<string, { width: number; height: n
  * prose line ending in ";" cannot start a block — and must be at least 3
  * lines, so a one-line method mention stays prose.
  */
-const CODE_START_KEYWORDS =
-  /^(package|import|public|private|protected|class|interface|enum|try|catch|finally|if|else|for|while|do|switch|case|return|new|this|super|void|int|long|double|float|boolean|char|String|static|final|abstract|extends|implements|throw|throws|SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|FROM|WHERE|JOIN|ON|GROUP|ORDER|BY|HAVING|GO|BEGIN|END|DECLARE|SET|EXEC|USE|WITH)\b/i;
-const SQL_KEYWORDS =
-  /^(SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|FROM|WHERE|JOIN|PRIMARY|FOREIGN|REFERENCES|VALUES|GO|BEGIN|END|DECLARE|SET|EXEC|ORDER|GROUP)\b/i;
-const SQL_LINE_TOKENS =
-  /\b(VARCHAR|NVARCHAR|CHAR|INT|BIGINT|DECIMAL|NUMERIC|DATE|DATETIME|BIT|FLOAT|PRIMARY\s+KEY|FOREIGN\s+KEY|REFERENCES|NOT\s+NULL|UNIQUE|CHECK|DEFAULT|VALUES|INTO|FROM|JOIN|WHERE|GROUP\s+BY|ORDER\s+BY|ON|AS|GO|BEGIN|END|PROCEDURE|VIEW|INDEX|NONCLUSTERED|CLUSTERED)\b/i;
-const VN_DIACRITICS =
-  /[àáâãèéêìíòóôõùúýăđĩũơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/;
-const CODE_LANGUAGE_LABELS = /^(Java|SQL|Python|JavaScript|TypeScript|C\+\+|C#|C|Go|Rust|Kotlin)$/;
-
-function stripQuotedStrings(s: string): string {
-  return s.replace(/N?'[^']*'/g, "''").replace(/"[^"]*"/g, '""');
-}
-
-function isCodeLine(text: string, allCodeRuns = false): boolean {
-  const t = text.trim();
-  if (!t) return false;
-  if (/^[{}();,]+$/.test(t)) return true; // bare brace/paren/semicolon line like ");"
-  if (CODE_START_KEYWORDS.test(t)) return true;
-  if (/^(\/\/|\/\*|--\s)/.test(t)) return true; // comment line including SQL "-- "
-  if (/^@\w+/.test(t)) return true; // SQL parameter like @MaBenhNhan VARCHAR(10)
-  const unquoted = stripQuotedStrings(t);
-  if (SQL_LINE_TOKENS.test(unquoted) && !VN_DIACRITICS.test(unquoted)) {
-    return true;
-  }
-  if (allCodeRuns && !VN_DIACRITICS.test(unquoted)) {
-    return true;
-  }
-  // Ends with ; , ( ) or { and carries a code token, and is not Vietnamese prose.
-  if (/[;{,()]$/.test(t) && /[.=()<>[\]"]/.test(unquoted) && !VN_DIACRITICS.test(unquoted)) {
-    return true;
-  }
-  // An indented line ending with ; or { (inside a method body).
-  if (/^\s+\S/.test(text) && /[;{]$/.test(t)) return true;
-  return false;
-}
-
-function codeRunLanguage(lines: string[], labelBefore?: string): string {
-  // A bare language label ("Java") directly above the run names it — the
-  // Word file puts one there, and Pandoc leaves it as a stray paragraph.
-  if (labelBefore) {
-    const label = labelBefore.trim();
-    if (label === "Java") return "Java";
-    if (label === "SQL") return "SQL";
-    if (label === "Python") return "Python";
-  }
-  const sql = lines.filter((l) => SQL_KEYWORDS.test(l.trim())).length;
-  return sql > lines.length / 3 ? "SQL" : "Java";
-}
-
 /**
  * Collect a run of consecutive code-like paragraphs starting at `start`.
  * The run stops at the first paragraph that is not code-like, or at any
@@ -586,10 +542,18 @@ export function emitSectionLatex(
     }
 
     if (block.type === "codeBlock") {
-      const lang = codeRunLanguage(block.lines);
-      out.push(emitCodeListing(block.lines, block.language ?? lang));
+      // Merge consecutive manually-tagged codeBlocks into ONE lstlisting.
+      const mergedLines: string[] = [...block.lines];
+      let j = i + 1;
+      while (j < blocks.length && blocks[j].type === "codeBlock") {
+        const nextCode = blocks[j] as Extract<DocxBlock, { type: "codeBlock" }>;
+        mergedLines.push(...nextCode.lines);
+        j++;
+      }
+      const lang = codeRunLanguage(mergedLines);
+      out.push(emitCodeListing(mergedLines, block.language ?? lang));
       out.push("");
-      i++;
+      i = j;
       continue;
     }
 
