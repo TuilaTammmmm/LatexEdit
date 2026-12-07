@@ -332,17 +332,26 @@ function BlockView({
       );
     }
     return (
-      <InlineBlockEditor
-        key={block.id}
-        block={block}
-        canMoveUp={canMoveUp}
-        canMoveDown={canMoveDown}
-        onSave={(nextRaw) => onPatch(block, nextRaw)}
-        onDelete={() => onPatch(block, "")}
-        onMove={(dir) => onMove(block, dir)}
-        onCancel={onCancelEdit}
-        onJumpToCode={jumpToCode}
-      />
+      <div key={block.id} className="relative z-30">
+        <div
+          aria-hidden="true"
+          className="opacity-20 pointer-events-none select-none py-1 text-[13px] text-zinc-500 truncate"
+        >
+          {block.rawLatex.slice(0, 80)}
+        </div>
+        <div className="absolute inset-x-0 top-0 z-30 shadow-2xl rounded-lg bg-white">
+          <InlineBlockEditor
+            block={block}
+            canMoveUp={canMoveUp}
+            canMoveDown={canMoveDown}
+            onSave={(nextRaw) => onPatch(block, nextRaw)}
+            onDelete={() => onPatch(block, "")}
+            onMove={(dir) => onMove(block, dir)}
+            onCancel={onCancelEdit}
+            onJumpToCode={jumpToCode}
+          />
+        </div>
+      </div>
     );
   }
 

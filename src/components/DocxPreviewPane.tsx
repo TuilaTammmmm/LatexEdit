@@ -288,7 +288,7 @@ const PreviewBlockRow = React.memo(function PreviewBlockRow({
       ref={(el) => registerRef(block.blockIndex, el)}
       onClick={() => onSelectBlock(block.blockIndex)}
       style={{ contentVisibility: "auto", containIntrinsicSize: "auto 40px" }}
-      className={`group rounded px-2 py-1.5 cursor-pointer transition ${rowBg}`}
+      className={`relative group rounded px-2 py-1.5 cursor-pointer transition ${rowBg}`}
     >
       <div className="flex items-start gap-2">
         <div className="w-16 shrink-0 pt-0.5 flex justify-end">
@@ -377,10 +377,10 @@ const PreviewBlockRow = React.memo(function PreviewBlockRow({
         </div>
       </div>
 
-      {/* Inline quick-action bar when block is selected */}
+      {/* Floating quick-action popup when block is selected (never pushes content down) */}
       {isSelected && (
         <div
-          className="mt-1.5 ml-18 flex flex-wrap items-center gap-1 pt-1 border-t border-indigo-200/70"
+          className="absolute left-14 top-full mt-1 z-30 flex flex-wrap items-center gap-1 p-1.5 rounded-lg bg-white border border-indigo-300 shadow-xl max-w-[calc(100%-3.5rem)]"
           onClick={(e) => e.stopPropagation()}
         >
           {isHeadingCapable &&

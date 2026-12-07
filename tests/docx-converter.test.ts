@@ -1143,4 +1143,25 @@ describe("docx-to-latex converter", () => {
     expect(bodyText).not.toContain("TS. Nguyễn Văn A");
     expect(bodyText).not.toContain("Dòng rác cần bỏ qua");
   });
+
+  it("groups multi-line SQL DDL with commas and parentheses into one lstlisting block", () => {
+    const section: DocxSection = {
+      id: "sec-1",
+      title: "CSDL",
+      level: 1,
+      blocks: [
+        { type: "paragraph", runs: [{ type: "text", text: "CREATE TABLE ChiTietDichVu (", code: true }] },
+        { type: "paragraph", runs: [{ type: "text", text: "    MaHoSo VARCHAR(10),", code: true }] },
+        { type: "paragraph", runs: [{ type: "text", text: "    MaDichVu VARCHAR(10),", code: true }] },
+        { type: "paragraph", runs: [{ type: "text", text: "    PRIMARY KEY (MaHoSo, MaDichVu),", code: true }] },
+        { type: "paragraph", runs: [{ type: "text", text: "    FOREIGN KEY (MaHoSo) REFERENCES HoSoKham(MaHoSo)", code: true }] },
+        { type: "paragraph", runs: [{ type: "text", text: ");", code: true }] },
+      ],
+    };
+    const tex = emitSectionLatex(section);
+    expect(tex.match(/\\begin\{lstlisting\}\[language=SQL\]/g)?.length).toBe(1);
+    expect(tex).toContain("MaHoSo VARCHAR(10),");
+    expect(tex).toContain("PRIMARY KEY (MaHoSo, MaDichVu),");
+    expect(tex).toContain("\\end{lstlisting}");
+  });
 });

@@ -677,21 +677,30 @@ function buildStandaloneMainTex(
   // \chapter (the Word cover "Phần mở đầu", whose heading was
   // stripped, or front matter) uses \input so it flows continuously
   // instead of opening with a blank-looking page break.
-  const includes = includedItems
-    .filter((item) => item.kind === "chapter" || item.kind === "abstract" || item.kind === "matter")
-    .map((item) => {
-      const startsChapter = /^\\chapter\*?\{/.test(item.latexContent.trim());
-      const cmd = startsChapter ? "\\include" : "\\input";
-      return `${cmd}{${stripTexExt(item.targetPath)}}`;
-    })
-    .join("\n");
+  const contentItems = includedItems.filter(
+    (item) => item.kind === "chapter" || item.kind === "abstract" || item.kind === "matter"
+  );
+  const coverItem =
+    contentItems.length > 0 &&
+    contentItems[0].title.toLowerCase().includes("phần mở đầu") &&
+    !/^\\chapter\*?\{/.test(contentItems[0].latexContent.trim())
+      ? contentItems[0]
+      : null;
+  const bodyItems = coverItem ? contentItems.slice(1) : contentItems;
+  const toIncludeLine = (item: SplitSectionItem) => {
+    const startsChapter = /^\\chapter\*?\{/.test(item.latexContent.trim());
+    const cmd = startsChapter ? "\\include" : "\\input";
+    return `${cmd}{${stripTexExt(item.targetPath)}}`;
+  };
+  const coverInclude = coverItem
+    ? `\\begin{titlepage}\n${toIncludeLine(coverItem)}\n\\end{titlepage}`
+    : "";
+  const includes = bodyItems.map(toIncludeLine).join("\n");
 
-  // No \maketitle: the Word's own cover ("Phần mở đầu", first include)
-  // IS the title page when there is no template — a generic \maketitle
-  // would print a second, empty-looking title page before it. The
-  // \title/\author/\date above stay as PDF metadata. The Word's own
-  // "Mục lục / Danh sách bảng / Danh sách hình" sections are excluded
-  // from the split (stale page numbers), so LaTeX generates those lists.
+  // No \maketitle: the Word's own cover ("Phần mở đầu", inside titlepage)
+  // IS the title page when there is no template — placing it BEFORE
+  // \tableofcontents ensures the cover stays on Page 1 instead of being
+  // pushed after the TOC/LOF/LOT.
   return [
     "\\documentclass[12pt,a4paper]{report}",
     "\\usepackage[utf8]{vietnam}",
@@ -699,6 +708,7 @@ function buildStandaloneMainTex(
     "\\usepackage{graphicx}",
     "\\usepackage{booktabs,tabularx,multirow,longtable}",
     "\\usepackage{float}",
+    "\\usepackage{listings,xcolor}",
     "\\usepackage{hyperref}",
     "\\usepackage[top=2.5cm,bottom=2.5cm,left=3cm,right=2.5cm]{geometry}",
     "",
@@ -707,6 +717,7 @@ function buildStandaloneMainTex(
     `\\date{${escapeLatex(vars.date)}}`,
     "",
     "\\begin{document}",
+    ...(coverInclude ? [coverInclude, ""] : []),
     "\\tableofcontents",
     "\\listoffigures",
     "\\listoftables",

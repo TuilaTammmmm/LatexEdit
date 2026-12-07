@@ -52,26 +52,38 @@ function emitRuns(runs: DocxRun[], dims?: Map<string, { width: number; height: n
  * lines, so a one-line method mention stays prose.
  */
 const CODE_START_KEYWORDS =
-  /^(package|import|public|private|protected|class|interface|enum|try|catch|finally|if|else|for|while|do|switch|case|return|new|this|super|void|int|long|double|float|boolean|char|String|static|final|abstract|extends|implements|throw|throws|SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|FROM|WHERE|JOIN|ON|GROUP|ORDER|BY|HAVING)\b/;
+  /^(package|import|public|private|protected|class|interface|enum|try|catch|finally|if|else|for|while|do|switch|case|return|new|this|super|void|int|long|double|float|boolean|char|String|static|final|abstract|extends|implements|throw|throws|SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|FROM|WHERE|JOIN|ON|GROUP|ORDER|BY|HAVING|GO|BEGIN|END|DECLARE|SET|EXEC|USE|WITH)\b/i;
 const SQL_KEYWORDS =
-  /^(SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|FROM|WHERE|JOIN)\b/i;
+  /^(SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|FROM|WHERE|JOIN|PRIMARY|FOREIGN|REFERENCES|VALUES|GO|BEGIN|END|DECLARE|SET|EXEC|ORDER|GROUP)\b/i;
+const SQL_LINE_TOKENS =
+  /\b(VARCHAR|NVARCHAR|CHAR|INT|BIGINT|DECIMAL|NUMERIC|DATE|DATETIME|BIT|FLOAT|PRIMARY\s+KEY|FOREIGN\s+KEY|REFERENCES|NOT\s+NULL|UNIQUE|CHECK|DEFAULT|VALUES|INTO|FROM|JOIN|WHERE|GROUP\s+BY|ORDER\s+BY|ON|AS|GO|BEGIN|END|PROCEDURE|VIEW|INDEX|NONCLUSTERED|CLUSTERED)\b/i;
 const VN_DIACRITICS =
   /[àáâãèéêìíòóôõùúýăđĩũơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/;
 const CODE_LANGUAGE_LABELS = /^(Java|SQL|Python|JavaScript|TypeScript|C\+\+|C#|C|Go|Rust|Kotlin)$/;
 
-function isCodeLine(text: string): boolean {
+function stripQuotedStrings(s: string): string {
+  return s.replace(/N?'[^']*'/g, "''").replace(/"[^"]*"/g, '""');
+}
+
+function isCodeLine(text: string, allCodeRuns = false): boolean {
   const t = text.trim();
   if (!t) return false;
-  if (/^[{}][;]?$/.test(t)) return true; // a bare brace line
+  if (/^[{}();,]+$/.test(t)) return true; // bare brace/paren/semicolon line like ");"
   if (CODE_START_KEYWORDS.test(t)) return true;
-  if (/^(\/\/|\/\*)/.test(t)) return true; // a comment line
-  // Ends with ; or { and carries a code token, and is not Vietnamese prose.
-  if (/[;{]$/.test(t) && /[.=()<>[\]"]/.test(t) && !VN_DIACRITICS.test(t)) {
+  if (/^(\/\/|\/\*|--\s)/.test(t)) return true; // comment line including SQL "-- "
+  if (/^@\w+/.test(t)) return true; // SQL parameter like @MaBenhNhan VARCHAR(10)
+  const unquoted = stripQuotedStrings(t);
+  if (SQL_LINE_TOKENS.test(unquoted) && !VN_DIACRITICS.test(unquoted)) {
     return true;
   }
-  // An indented line ending with ; or { (inside a method body). Word prose
-  // is never literally indented with spaces — its indent is paragraph
-  // formatting — so a leading-space line is code, not body text.
+  if (allCodeRuns && !VN_DIACRITICS.test(unquoted)) {
+    return true;
+  }
+  // Ends with ; , ( ) or { and carries a code token, and is not Vietnamese prose.
+  if (/[;{,()]$/.test(t) && /[.=()<>[\]"]/.test(unquoted) && !VN_DIACRITICS.test(unquoted)) {
+    return true;
+  }
+  // An indented line ending with ; or { (inside a method body).
   if (/^\s+\S/.test(text) && /[;{]$/.test(t)) return true;
   return false;
 }
@@ -103,8 +115,12 @@ function collectCodeRun(
   const lines: string[] = [];
   let j = start;
   while (j < blocks.length && blocks[j].type === "paragraph") {
-    const text = docBlockText(blocks[j]);
-    if (!isCodeLine(text)) break;
+    const pb = blocks[j] as Extract<DocxBlock, { type: "paragraph" }>;
+    const text = docBlockText(pb);
+    const allCode =
+      pb.runs.length > 0 &&
+      pb.runs.every((r) => r.type === "text" && r.code);
+    if (!isCodeLine(text, allCode)) break;
     lines.push(text);
     j++;
   }
@@ -323,6 +339,13 @@ function attachCaptions(blocks: DocxBlock[]): Array<DocxBlock & { caption?: stri
           i++; // consume the caption paragraph
           continue;
         }
+      } else if (next?.type === "caption") {
+        const caption = docBlockText(next).trim();
+        if (caption) {
+          out.push({ ...block, caption });
+          i++;
+          continue;
+        }
       }
       out.push(block);
       continue;
@@ -332,7 +355,14 @@ function attachCaptions(blocks: DocxBlock[]): Array<DocxBlock & { caption?: stri
       // previous original block.
       const prev = blocks[i - 1];
       const caption =
-        prev?.type === "paragraph" ? parseCaption(docBlockText(prev), "Bảng") : null;
+        prev?.type === "paragraph"
+          ? parseCaption(docBlockText(prev), "Bảng")
+          : prev?.type === "caption"
+            ? docBlockText(prev).trim()
+            : null;
+      if (prev?.type === "caption" && caption && out[out.length - 1]?.type === "caption") {
+        out.pop();
+      }
       out.push(caption ? { ...block, caption } : block);
       continue;
     }
@@ -590,7 +620,8 @@ export function emitSectionLatex(
         CODE_START_KEYWORDS.test(rawText.trim())
       ) {
         const run = collectCodeRun(blocks, i);
-        if (run.lines.length >= 3) {
+        const minLines = /^(CREATE|SELECT|INSERT|UPDATE|DELETE)\b/i.test(rawText.trim()) ? 2 : 3;
+        if (run.lines.length >= minLines) {
           out.push(emitCodeListing(run.lines, run.language));
           out.push("");
           i = run.nextIndex;
