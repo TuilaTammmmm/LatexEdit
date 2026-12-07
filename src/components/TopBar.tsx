@@ -9,6 +9,7 @@ import {
   Plus,
   Loader2,
   Trash2,
+  HelpCircle,
 } from "lucide-react";
 import type { ProjectRecord, TemplateRecord } from "@/lib/types";
 
@@ -25,6 +26,8 @@ interface TopBarProps {
   onOpenImportDocx: () => void;
   onOpenTemplates: () => void;
   onExportZip: () => void;
+  onOpenGuide?: () => void;
+  highlightTarget?: "newProject" | "templates" | "importDocx" | "exportZip" | null;
 }
 
 export function TopBar({
@@ -40,6 +43,8 @@ export function TopBar({
   onOpenImportDocx,
   onOpenTemplates,
   onExportZip,
+  onOpenGuide,
+  highlightTarget,
 }: TopBarProps) {
   return (
     <header className="print:hidden h-11 bg-[#0b0d12] border-b border-white/8 px-3 flex items-center justify-between gap-2 text-zinc-100 shrink-0">
@@ -83,8 +88,13 @@ export function TopBar({
           <button
             type="button"
             aria-label="Tạo dự án mới"
+            title="Tạo dự án mới hoặc tải lên file .zip LaTeX"
             onClick={onNewProject}
-            className="p-1.5 rounded-md bg-[#131620] hover:bg-white/10 border border-white/10 text-zinc-300 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+            className={`p-1.5 rounded-md bg-[#131620] hover:bg-white/10 border text-zinc-300 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+              highlightTarget === "newProject"
+                ? "border-indigo-400 ring-2 ring-indigo-400"
+                : "border-white/10"
+            }`}
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -114,11 +124,27 @@ export function TopBar({
           )}
         </span>
 
+        {onOpenGuide && (
+          <button
+            type="button"
+            aria-label="Hướng dẫn sử dụng"
+            onClick={onOpenGuide}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[#131620] hover:bg-white/10 border border-white/10 text-indigo-300 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+          >
+            <HelpCircle className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden lg:inline">Hướng dẫn</span>
+          </button>
+        )}
+
         <button
           type="button"
           aria-label="Quản lý mẫu LaTeX"
           onClick={onOpenTemplates}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[#131620] hover:bg-white/10 border border-white/10 text-zinc-200 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[#131620] hover:bg-white/10 border text-zinc-200 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+            highlightTarget === "templates"
+              ? "border-indigo-400 ring-2 ring-indigo-400"
+              : "border-white/10"
+          }`}
         >
           <FolderArchive className="w-3.5 h-3.5 text-amber-400 shrink-0" />
           <span className="hidden sm:inline max-w-[130px] truncate">
@@ -130,7 +156,9 @@ export function TopBar({
           type="button"
           aria-label="Nhập Word (.docx)"
           onClick={onOpenImportDocx}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300"
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 ${
+            highlightTarget === "importDocx" ? "ring-2 ring-amber-400" : ""
+          }`}
         >
           <FileUp className="w-3.5 h-3.5 shrink-0" />
           <span className="hidden md:inline">Nhập Word</span>
@@ -142,7 +170,9 @@ export function TopBar({
           title="Tải file .zip và mở TeXPage để biên dịch PDF"
           onClick={onExportZip}
           disabled={!activeProjectId}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 ${
+            highlightTarget === "exportZip" ? "ring-2 ring-amber-400" : ""
+          }`}
         >
           <Download className="w-3.5 h-3.5 shrink-0" />
           <span className="hidden md:inline">Xuất .zip → TeXPage</span>

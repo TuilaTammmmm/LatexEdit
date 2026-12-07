@@ -116,6 +116,7 @@ interface PreviewPaneProps {
   };
   compiledPdfUrl?: string | null;
   compiledPdfFilename?: string;
+  highlightModeToggle?: boolean;
 }
 
 /**
@@ -530,6 +531,7 @@ export function PreviewPane({  mainFile,
   pdfCompileStatus,
   compiledPdfUrl,
   compiledPdfFilename,
+  highlightModeToggle,
 }: PreviewPaneProps) {
   const [activeTab, setActiveTab] = useState<"pdf" | "realpdf" | "errors">("pdf");
   useEffect(() => {
@@ -874,7 +876,13 @@ export function PreviewPane({  mainFile,
         <div className="flex items-center gap-1 shrink-0">
           {activeTab === "pdf" && (
             <>
-              <div className="inline-flex items-center bg-white/5 border border-white/10 rounded-md p-0.5 text-zinc-200">
+              <div
+                className={`inline-flex items-center bg-white/5 border rounded-md p-0.5 text-zinc-200 ${
+                  highlightModeToggle
+                    ? "border-amber-400 ring-2 ring-amber-400"
+                    : "border-white/10"
+                }`}
+              >
                 <button
                   type="button"
                   aria-label="Chế độ xem"
