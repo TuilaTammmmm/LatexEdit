@@ -406,6 +406,7 @@ export function ConsoleWorkspace() {
     a.download = `${(proj?.name ?? "latex-project").replace(/\s+/g, "_")}.zip`;
     a.click();
     URL.revokeObjectURL(url);
+    window.open("https://www.texpage.com/", "_blank", "noopener,noreferrer");
   };
 
   const handleConfirmImportDocx = async (payload: {
@@ -544,10 +545,6 @@ export function ConsoleWorkspace() {
           onJumpToFile={handleSelectFile}
           onJumpToSource={handleJumpToSource}
           onPatchFile={handlePatchFile}
-          onCompilePdf={handleCompilePdf}
-          pdfCompileStatus={pdfCompileStatus}
-          compiledPdfUrl={compiledPdfUrl}
-          compiledPdfFilename={`${activeMainFile.replace(/\.tex$/i, "") || "document"}.pdf`}
         />
       </main>
 

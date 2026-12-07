@@ -139,12 +139,13 @@ export function TopBar({
         <button
           type="button"
           aria-label="Xuất .zip"
+          title="Tải file .zip và mở TeXPage để biên dịch PDF"
           onClick={onExportZip}
           disabled={!activeProjectId}
           className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
         >
           <Download className="w-3.5 h-3.5 shrink-0" />
-          <span className="hidden md:inline">Xuất .zip</span>
+          <span className="hidden md:inline">Xuất .zip → TeXPage</span>
         </button>
       </div>
     </header>
