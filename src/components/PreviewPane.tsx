@@ -114,6 +114,8 @@ interface PreviewPaneProps {
     log?: string;
     diagnostics?: LatexDiagnostic[];
   };
+  compiledPdfUrl?: string | null;
+  compiledPdfFilename?: string;
 }
 
 /**
@@ -517,8 +519,15 @@ export function PreviewPane({  mainFile,
   onPatchFile,
   onCompilePdf,
   pdfCompileStatus,
+  compiledPdfUrl,
+  compiledPdfFilename,
 }: PreviewPaneProps) {
-  const [activeTab, setActiveTab] = useState<"pdf" | "errors">("pdf");
+  const [activeTab, setActiveTab] = useState<"pdf" | "realpdf" | "errors">("pdf");
+  useEffect(() => {
+    if (compiledPdfUrl) {
+      setActiveTab("realpdf");
+    }
+  }, [compiledPdfUrl]);
   const [zoom, setZoom] = useState<number>(80);
   // Zoom so the A4 page (794px at 100%) fits the scroll container's
   // visible width, minus the p-6 padding (24px each side). Used by the
@@ -818,6 +827,21 @@ export function PreviewPane({  mainFile,
             </span>
           </button>
 
+          {compiledPdfUrl && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("realpdf")}
+              className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium transition shrink-0 ${
+                activeTab === "realpdf"
+                  ? "bg-emerald-500/20 text-emerald-200 border border-emerald-400/40"
+                  : "text-zinc-400 hover:text-zinc-200 hover:bg-white/5 border border-transparent"
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>PDF thật</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setActiveTab("errors")}
@@ -939,16 +963,31 @@ export function PreviewPane({  mainFile,
             <button
               type="button"
               aria-label="Biên dịch PDF thật"
+              title="Biên dịch PDF thật"
               onClick={onCompilePdf}
               disabled={pdfCompileStatus?.state === "compiling"}
-              className="p-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-emerald-200 transition shrink-0 disabled:opacity-50"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-emerald-200 text-[11px] font-medium transition shrink-0 disabled:opacity-50"
             >
               {pdfCompileStatus?.state === "compiling" ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <FileDown className="w-3.5 h-3.5" />
+                <RefreshCw className="w-3.5 h-3.5" />
               )}
+              <span className="hidden sm:inline">Biên dịch PDF</span>
             </button>
+          )}
+
+          {compiledPdfUrl && (
+            <a
+              href={compiledPdfUrl}
+              download={compiledPdfFilename || "document.pdf"}
+              aria-label="Tải PDF về máy"
+              title="Tải PDF về máy"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 text-indigo-200 text-[11px] font-medium transition shrink-0"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Tải PDF</span>
+            </a>
           )}
         </div>
         </div>
@@ -1069,9 +1108,17 @@ export function PreviewPane({  mainFile,
       <div
         ref={scrollRef}
         onClick={handlePreviewClick}
-        className="flex-1 overflow-auto print:overflow-visible print:h-auto p-6 print:p-0 bg-[#181a22] print:bg-white"
+        className={`flex-1 overflow-auto print:overflow-visible print:h-auto ${
+          activeTab === "realpdf" ? "p-0" : "p-6"
+        } print:p-0 bg-[#181a22] print:bg-white`}
       >
-        {activeTab === "errors" ? (
+        {activeTab === "realpdf" && compiledPdfUrl ? (
+          <iframe
+            src={compiledPdfUrl}
+            title="Compiled PDF Preview"
+            className="w-full h-full border-0 bg-white"
+          />
+        ) : activeTab === "errors" ? (
           <div className="max-w-2xl mx-auto space-y-2">
             {pdfCompileStatus?.diagnostics && pdfCompileStatus.diagnostics.length > 0 && (
               <div className="space-y-2 mb-4">

@@ -42,7 +42,10 @@ export type DocxBlock =
   | { type: "listItem"; ordered: boolean; level: number; runs: DocxRun[] }
   | { type: "mathBlock"; latex: string }
   | { type: "image"; path: string; caption?: string; displayWidthCm?: number }
-  | { type: "table"; rows: DocxTableRow[] };
+  | { type: "table"; rows: DocxTableRow[] }
+  | { type: "quote"; runs: DocxRun[] }
+  | { type: "codeBlock"; lines: string[]; language?: string }
+  | { type: "caption"; runs: DocxRun[] };
 
 export interface DocxTableCell {
   runs: DocxRun[];
@@ -188,18 +191,18 @@ function mergePartsAndClean(sections: DocxSection[]): DocxSection[] {
  * and re-runs extractCoverMetadata on the first section (so demoting a
  * misdetected cover heading back to 0 restores the cover metadata).
  */
-export type BlockRoleOverride = "cover" | "skip";
+export type BlockRoleOverride = "cover" | "skip" | "quote" | "code" | "caption";
 
 /**
  * Partition a flat RawDocxBlock stream into DocxSections using optional
  * per-paragraph heading overrides (keyed by blockIndex) and optional
  * block role overrides ("cover" keeps the block for cover metadata only;
- * "skip" omits it from the generated LaTeX output). Pure synchronous work,
- * so the UI can re-split immediately when the user toggles a heading level.
+ * "skip" omits it; "quote" / "code" / "caption" emit semantic LaTeX blocks).
+ * Pure synchronous work, so the UI can re-split immediately.
  */
 export function buildSectionsFromBlocks(
   rawBlocks: RawDocxBlock[],
-  headingOverrides: Record<number, 0 | 1 | 2 | 3> = {},
+  headingOverrides: Record<number, 0 | 1 | 2 | 3 | 4> = {},
   blockRoleOverrides: Record<number, BlockRoleOverride> = {}
 ): { sections: DocxSection[]; metadata?: DocxCoverMetadata } {
   const sections: DocxSection[] = [];
@@ -237,6 +240,43 @@ export function buildSectionsFromBlocks(
     if (role === "cover") {
       const cb = toCoverBlock(block);
       if (cb) coverBlocks.push(cb);
+      continue;
+    }
+    if (role === "quote" && (block.type === "paragraph" || block.type === "listItem")) {
+      pushBlock({ type: "quote", runs: block.runs }, block.blockIndex);
+      continue;
+    }
+    if (role === "caption" && (block.type === "paragraph" || block.type === "listItem")) {
+      pushBlock({ type: "caption", runs: block.runs }, block.blockIndex);
+      continue;
+    }
+    if (role === "code") {
+      let lines: string[] = [];
+      if (block.type === "paragraph") {
+        lines = block.plainText.split(/\r?\n/);
+      } else if (block.type === "listItem") {
+        lines = block.runs
+          .filter((r) => r.type === "text")
+          .map((r) => r.text ?? "")
+          .join("")
+          .split(/\r?\n/);
+      } else if (block.type === "table") {
+        lines = block.rows.map((r) =>
+          r.cells
+            .map((c) =>
+              c.runs
+                .filter((x) => x.type === "text")
+                .map((x) => x.text ?? "")
+                .join("")
+            )
+            .join(" ")
+        );
+      } else if (block.type === "mathBlock") {
+        lines = [block.latex];
+      }
+      if (lines.length > 0) {
+        pushBlock({ type: "codeBlock", lines }, block.blockIndex);
+      }
       continue;
     }
     if (block.type === "paragraph") {
@@ -403,6 +443,7 @@ export function docBlockText(block: DocxBlock): string {
       .join(" ");
   }
   if (block.type === "heading") return block.text;
+  if (block.type === "codeBlock") return block.lines.join("\n");
   if (block.type === "image" || block.type === "mathBlock") return "";
   return block.runs
     .filter((r) => r.type === "text")

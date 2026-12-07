@@ -531,6 +531,38 @@ export function emitSectionLatex(
       continue;
     }
 
+    if (block.type === "quote") {
+      const text = emitRuns(block.runs, options?.imageDimensions).trim();
+      if (text) {
+        out.push("\\begin{quote}");
+        out.push(`  ${text}`);
+        out.push("\\end{quote}");
+        out.push("");
+      }
+      i++;
+      continue;
+    }
+
+    if (block.type === "caption") {
+      const text = emitRuns(block.runs, options?.imageDimensions).trim();
+      if (text) {
+        out.push("\\begin{center}");
+        out.push(`  \\textit{${text}}`);
+        out.push("\\end{center}");
+        out.push("");
+      }
+      i++;
+      continue;
+    }
+
+    if (block.type === "codeBlock") {
+      const lang = codeRunLanguage(block.lines);
+      out.push(emitCodeListing(block.lines, block.language ?? lang));
+      out.push("");
+      i++;
+      continue;
+    }
+
     if (block.type === "paragraph") {
       const rawText = docBlockText(block);
       // A bare language label ("Java") directly above a code run is the

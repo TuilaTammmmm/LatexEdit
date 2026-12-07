@@ -10,15 +10,19 @@ import type {
   RawDocxBlock,
 } from "@/lib/docx/parser";
 
+export type HeadingOverrideLevel = 0 | 1 | 2 | 3 | 4;
+
 interface DocxPreviewPaneProps {
   rawBlocks: RawDocxBlock[];
   media: ExtractedMedia[];
-  headingOverrides: Record<number, 0 | 1 | 2 | 3>;
+  headingOverrides: Record<number, HeadingOverrideLevel>;
   blockRoleOverrides: Record<number, BlockRoleOverride>;
   selectedBlockIndex: number | null;
   scrollTrigger: number;
+  /** Last blockIndex belonging to auto-detected cover ("Phần mở đầu") when template hides it. */
+  autoCoverEndBlockIndex?: number;
   onSelectBlock: (blockIndex: number) => void;
-  onSetHeadingLevel: (blockIndex: number, level: 0 | 1 | 2 | 3) => void;
+  onSetHeadingLevel: (blockIndex: number, level: HeadingOverrideLevel) => void;
   onSetBlockRole: (
     blockIndex: number,
     role: BlockRoleOverride | undefined
@@ -27,8 +31,8 @@ interface DocxPreviewPaneProps {
 
 export function effectiveHeadingLevel(
   block: RawDocxBlock,
-  headingOverrides: Record<number, 0 | 1 | 2 | 3>
-): 0 | 1 | 2 | 3 {
+  headingOverrides: Record<number, HeadingOverrideLevel>
+): HeadingOverrideLevel {
   const ov = headingOverrides[block.blockIndex];
   if (ov !== undefined) return ov;
   if (block.type === "paragraph") {
@@ -85,6 +89,7 @@ function renderRuns(
           key={idx}
           src={url}
           alt={run.imagePath}
+          loading="lazy"
           className="inline-block max-h-24 mx-1 align-middle rounded border border-zinc-200"
         />
       ) : (
@@ -156,6 +161,349 @@ function renderTable(
   );
 }
 
+interface PreviewBlockRowProps {
+  block: RawDocxBlock;
+  mediaUrls: Map<string, string>;
+  level: HeadingOverrideLevel;
+  role: BlockRoleOverride | undefined;
+  isAutoCover: boolean;
+  isSelected: boolean;
+  registerRef: (blockIndex: number, el: HTMLDivElement | null) => void;
+  onSelectBlock: (blockIndex: number) => void;
+  onSetHeadingLevel: (blockIndex: number, level: HeadingOverrideLevel) => void;
+  onSetBlockRole: (
+    blockIndex: number,
+    role: BlockRoleOverride | undefined
+  ) => void;
+}
+
+const PreviewBlockRow = React.memo(function PreviewBlockRow({
+  block,
+  mediaUrls,
+  level,
+  role,
+  isAutoCover,
+  isSelected,
+  registerRef,
+  onSelectBlock,
+  onSetHeadingLevel,
+  onSetBlockRole,
+}: PreviewBlockRowProps) {
+  const isHeadingCapable =
+    block.type === "paragraph" || block.type === "listItem";
+
+  let badge: React.ReactNode = null;
+  if (role === "cover") {
+    badge = (
+      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
+        Bìa
+      </span>
+    );
+  } else if (role === "skip") {
+    badge = (
+      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-100 text-red-700 border border-red-300">
+        Bỏ qua
+      </span>
+    );
+  } else if (role === "code") {
+    badge = (
+      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-zinc-800 text-emerald-300">
+        Code
+      </span>
+    );
+  } else if (role === "quote") {
+    badge = (
+      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-100 text-purple-800 border border-purple-300">
+        Trích dẫn
+      </span>
+    );
+  } else if (role === "caption") {
+    badge = (
+      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-cyan-100 text-cyan-800 border border-cyan-300">
+        Chú thích
+      </span>
+    );
+  } else if (level === 1) {
+    badge = (
+      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-600 text-white">
+        H1
+      </span>
+    );
+  } else if (level === 2) {
+    badge = (
+      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-600 text-white">
+        H2
+      </span>
+    );
+  } else if (level === 3) {
+    badge = (
+      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-teal-600 text-white">
+        H3
+      </span>
+    );
+  } else if (level === 4) {
+    badge = (
+      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-600 text-white">
+        H4
+      </span>
+    );
+  } else if (isAutoCover) {
+    badge = (
+      <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200">
+        Bìa*
+      </span>
+    );
+  } else if (block.type === "paragraph" && block.confidence === "suspect") {
+    badge = (
+      <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200">
+        Nghi ngờ
+      </span>
+    );
+  }
+
+  const rowBg = isSelected
+    ? "ring-2 ring-indigo-500 bg-indigo-50/70"
+    : role === "cover" || isAutoCover
+      ? "bg-amber-50/60 border-l-4 border-amber-400"
+      : role === "skip"
+        ? "bg-red-50/40 opacity-50 line-through"
+        : role === "code"
+          ? "bg-zinc-900 text-zinc-100 border-l-4 border-emerald-500 font-mono"
+          : role === "quote"
+            ? "bg-purple-50/50 border-l-4 border-purple-400 italic"
+            : role === "caption"
+              ? "bg-cyan-50/50 border-l-4 border-cyan-400 italic text-center"
+              : level === 1
+                ? "bg-indigo-50/40 border-l-4 border-indigo-500"
+                : level === 2
+                  ? "bg-sky-50/30 border-l-4 border-sky-400"
+                  : level === 3
+                    ? "bg-teal-50/30 border-l-4 border-teal-400"
+                    : level === 4
+                      ? "bg-emerald-50/30 border-l-4 border-emerald-400"
+                      : "hover:bg-zinc-50";
+
+  return (
+    <div
+      ref={(el) => registerRef(block.blockIndex, el)}
+      onClick={() => onSelectBlock(block.blockIndex)}
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 40px" }}
+      className={`group rounded px-2 py-1.5 cursor-pointer transition ${rowBg}`}
+    >
+      <div className="flex items-start gap-2">
+        <div className="w-16 shrink-0 pt-0.5 flex justify-end">
+          {badge ?? (
+            <span className="text-[10px] text-zinc-300 group-hover:text-zinc-400 select-none">
+              #{block.blockIndex}
+            </span>
+          )}
+        </div>
+
+        <div className="flex-1 min-w-0 text-[13px] leading-relaxed break-words">
+          {block.type === "paragraph" && (
+            <p
+              className={`${
+                block.signals.alignment === "center" || role === "caption"
+                  ? "text-center"
+                  : ""
+              } ${
+                role === "code"
+                  ? "font-mono text-xs text-emerald-200 whitespace-pre-wrap"
+                  : level === 1
+                    ? "text-base font-bold text-indigo-950"
+                    : level === 2
+                      ? "text-[14.5px] font-bold text-sky-950"
+                      : level === 3
+                        ? "text-[13.5px] font-semibold text-teal-950"
+                        : level === 4
+                          ? "text-[13px] font-semibold text-emerald-950"
+                          : "text-zinc-800"
+              }`}
+            >
+              {role === "code"
+                ? block.plainText
+                : renderRuns(block.runs, mediaUrls)}
+            </p>
+          )}
+
+          {block.type === "listItem" && (
+            <div
+              className={`flex items-start gap-1.5 ${
+                level === 1
+                  ? "text-base font-bold text-indigo-950"
+                  : level === 2
+                    ? "text-[14.5px] font-bold text-sky-950"
+                    : level === 3
+                      ? "text-[13.5px] font-semibold text-teal-950"
+                      : level === 4
+                        ? "text-[13px] font-semibold text-emerald-950"
+                        : role === "code"
+                          ? "font-mono text-xs text-emerald-200"
+                          : "text-zinc-800"
+              }`}
+              style={{ paddingLeft: `${block.level * 16}px` }}
+            >
+              {level === 0 && role !== "code" && (
+                <span className="text-zinc-500 select-none">•</span>
+              )}
+              <span>{renderRuns(block.runs, mediaUrls)}</span>
+            </div>
+          )}
+
+          {block.type === "table" && renderTable(block.rows, mediaUrls)}
+
+          {block.type === "image" && (
+            <div className="py-1 flex flex-col items-center">
+              {mediaUrls.get(block.path) ? (
+                <img
+                  src={mediaUrls.get(block.path)}
+                  alt={block.path}
+                  loading="lazy"
+                  className="max-h-56 rounded border border-zinc-200 object-contain"
+                />
+              ) : (
+                <span className="text-xs text-zinc-400 italic">
+                  [Hình ảnh: {block.path}]
+                </span>
+              )}
+            </div>
+          )}
+
+          {block.type === "mathBlock" && (
+            <div className="my-1 px-3 py-1.5 bg-indigo-50 border border-indigo-200 rounded font-mono text-xs text-indigo-900 text-center">
+              \[ {block.latex} \]
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Inline quick-action bar when block is selected */}
+      {isSelected && (
+        <div
+          className="mt-1.5 ml-18 flex flex-wrap items-center gap-1 pt-1 border-t border-indigo-200/70"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {isHeadingCapable &&
+            ([1, 2, 3, 4, 0] as const).map((lv) => (
+              <button
+                key={lv}
+                type="button"
+                onClick={() => {
+                  if (role) onSetBlockRole(block.blockIndex, undefined);
+                  onSetHeadingLevel(block.blockIndex, lv);
+                }}
+                className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+                  !role && level === lv
+                    ? "bg-indigo-600 text-white"
+                    : "bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-100"
+                }`}
+              >
+                {lv === 0 ? "Thường" : `H${lv}`}
+              </button>
+            ))}
+          {!isHeadingCapable && (
+            <button
+              type="button"
+              onClick={() => onSetBlockRole(block.blockIndex, undefined)}
+              className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+                !role
+                  ? "bg-indigo-600 text-white"
+                  : "bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-100"
+              }`}
+            >
+              Giữ nội dung
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              onSetBlockRole(
+                block.blockIndex,
+                role === "cover" ? undefined : "cover"
+              )
+            }
+            className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+              role === "cover"
+                ? "bg-amber-500 text-white"
+                : "bg-white border border-amber-300 text-amber-800 hover:bg-amber-50"
+            }`}
+          >
+            Thông tin bìa
+          </button>
+          {isHeadingCapable && (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  onSetBlockRole(
+                    block.blockIndex,
+                    role === "quote" ? undefined : "quote"
+                  )
+                }
+                className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+                  role === "quote"
+                    ? "bg-purple-600 text-white"
+                    : "bg-white border border-purple-300 text-purple-800 hover:bg-purple-50"
+                }`}
+              >
+                Trích dẫn
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onSetBlockRole(
+                    block.blockIndex,
+                    role === "caption" ? undefined : "caption"
+                  )
+                }
+                className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+                  role === "caption"
+                    ? "bg-cyan-600 text-white"
+                    : "bg-white border border-cyan-300 text-cyan-800 hover:bg-cyan-50"
+                }`}
+              >
+                Chú thích
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              onSetBlockRole(
+                block.blockIndex,
+                role === "code" ? undefined : "code"
+              )
+            }
+            className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+              role === "code"
+                ? "bg-emerald-600 text-white"
+                : "bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50"
+            }`}
+          >
+            Code
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onSetBlockRole(
+                block.blockIndex,
+                role === "skip" ? undefined : "skip"
+              )
+            }
+            className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+              role === "skip"
+                ? "bg-red-600 text-white"
+                : "bg-white border border-red-300 text-red-700 hover:bg-red-50"
+            }`}
+          >
+            Bỏ qua
+          </button>
+        </div>
+      )}
+    </div>
+  );
+});
+
 export function DocxPreviewPane({
   rawBlocks,
   media,
@@ -163,6 +511,7 @@ export function DocxPreviewPane({
   blockRoleOverrides,
   selectedBlockIndex,
   scrollTrigger,
+  autoCoverEndBlockIndex,
   onSelectBlock,
   onSetHeadingLevel,
   onSetBlockRole,
@@ -170,6 +519,14 @@ export function DocxPreviewPane({
   const [searchQuery, setSearchQuery] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
   const blockRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+
+  const registerRef = useMemo(
+    () => (blockIndex: number, el: HTMLDivElement | null) => {
+      if (el) blockRefs.current.set(blockIndex, el);
+      else blockRefs.current.delete(blockIndex);
+    },
+    []
+  );
 
   const mediaUrls = useMemo(() => {
     const map = new Map<string, string>();
@@ -232,12 +589,18 @@ export function DocxPreviewPane({
           <ChevronsUp className="w-3 h-3" />
           Đầu trang
         </button>
-        <div className="ml-auto hidden sm:flex items-center gap-1.5 text-[10px]">
+        <div className="ml-auto hidden sm:flex items-center gap-1 text-[10px]">
           <span className="px-1.5 py-0.5 rounded bg-indigo-600/20 text-indigo-300 border border-indigo-500/30">
-            H1/H2/H3
+            H1–H4
           </span>
           <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
             Bìa
+          </span>
+          <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+            Code
+          </span>
+          <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">
+            Trích dẫn
           </span>
           <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/30">
             Bỏ qua
@@ -250,7 +613,7 @@ export function DocxPreviewPane({
         ref={containerRef}
         className="flex-1 overflow-y-auto p-3 sm:p-4 bg-zinc-950"
       >
-        <div className="bg-white text-zinc-900 rounded-md shadow-lg p-4 sm:p-6 space-y-1.5 min-h-full">
+        <div className="bg-white text-zinc-900 rounded-md shadow-lg p-4 sm:p-6 space-y-1 min-h-full">
           {visibleBlocks.length === 0 && (
             <div className="text-center py-12 text-xs text-zinc-500">
               Không tìm thấy nội dung khớp &ldquo;{searchQuery}&rdquo;.
@@ -260,230 +623,28 @@ export function DocxPreviewPane({
           {visibleBlocks.map((block) => {
             const role = blockRoleOverrides[block.blockIndex];
             const level =
-              role === "cover" || role === "skip"
+              role !== undefined
                 ? 0
                 : effectiveHeadingLevel(block, headingOverrides);
-            const isSelected = selectedBlockIndex === block.blockIndex;
-            const isHeadingCapable =
-              block.type === "paragraph" || block.type === "listItem";
-
-            let badge: React.ReactNode = null;
-            if (role === "cover") {
-              badge = (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
-                  Bìa
-                </span>
-              );
-            } else if (role === "skip") {
-              badge = (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-100 text-red-700 border border-red-300">
-                  Bỏ qua
-                </span>
-              );
-            } else if (level === 1) {
-              badge = (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-600 text-white">
-                  H1
-                </span>
-              );
-            } else if (level === 2) {
-              badge = (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-600 text-white">
-                  H2
-                </span>
-              );
-            } else if (level === 3) {
-              badge = (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-teal-600 text-white">
-                  H3
-                </span>
-              );
-            } else if (
-              block.type === "paragraph" &&
-              block.confidence === "suspect"
-            ) {
-              badge = (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200">
-                  Nghi ngờ
-                </span>
-              );
-            }
-
-            const rowBg = isSelected
-              ? "ring-2 ring-indigo-500 bg-indigo-50/60"
-              : role === "cover"
-                ? "bg-amber-50/70 border-l-4 border-amber-400"
-                : role === "skip"
-                  ? "bg-red-50/40 opacity-50 line-through"
-                  : level === 1
-                    ? "bg-indigo-50/40 border-l-4 border-indigo-500"
-                    : level === 2
-                      ? "bg-sky-50/30 border-l-4 border-sky-400"
-                      : level === 3
-                        ? "bg-teal-50/30 border-l-4 border-teal-400"
-                        : "hover:bg-zinc-50";
-
+            const isAutoCover =
+              autoCoverEndBlockIndex !== undefined &&
+              block.blockIndex <= autoCoverEndBlockIndex &&
+              role === undefined &&
+              level === 0;
             return (
-              <div
+              <PreviewBlockRow
                 key={block.blockIndex}
-                ref={(el) => {
-                  if (el) blockRefs.current.set(block.blockIndex, el);
-                  else blockRefs.current.delete(block.blockIndex);
-                }}
-                onClick={() => onSelectBlock(block.blockIndex)}
-                className={`group rounded px-2 py-1.5 cursor-pointer transition ${rowBg}`}
-              >
-                <div className="flex items-start gap-2">
-                  <div className="w-12 shrink-0 pt-0.5 flex justify-end">
-                    {badge ?? (
-                      <span className="text-[10px] text-zinc-300 group-hover:text-zinc-400 select-none">
-                        #{block.blockIndex}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex-1 min-w-0 text-[13px] leading-relaxed break-words">
-                    {block.type === "paragraph" && (
-                      <p
-                        className={`${
-                          block.signals.alignment === "center"
-                            ? "text-center"
-                            : ""
-                        } ${
-                          level === 1
-                            ? "text-base font-bold text-indigo-950"
-                            : level === 2
-                              ? "text-[14.5px] font-bold text-sky-950"
-                              : level === 3
-                                ? "text-[13.5px] font-semibold text-teal-950"
-                                : "text-zinc-800"
-                        }`}
-                      >
-                        {renderRuns(block.runs, mediaUrls)}
-                      </p>
-                    )}
-
-                    {block.type === "listItem" && (
-                      <div
-                        className={`flex items-start gap-1.5 ${
-                          level === 1
-                            ? "text-base font-bold text-indigo-950"
-                            : level === 2
-                              ? "text-[14.5px] font-bold text-sky-950"
-                              : level === 3
-                                ? "text-[13.5px] font-semibold text-teal-950"
-                                : "text-zinc-800"
-                        }`}
-                        style={{ paddingLeft: `${block.level * 16}px` }}
-                      >
-                        {level === 0 && (
-                          <span className="text-zinc-500 select-none">
-                            {block.ordered ? "•" : "•"}
-                          </span>
-                        )}
-                        <span>{renderRuns(block.runs, mediaUrls)}</span>
-                      </div>
-                    )}
-
-                    {block.type === "table" &&
-                      renderTable(block.rows, mediaUrls)}
-
-                    {block.type === "image" && (
-                      <div className="py-1 flex flex-col items-center">
-                        {mediaUrls.get(block.path) ? (
-                          <img
-                            src={mediaUrls.get(block.path)}
-                            alt={block.path}
-                            className="max-h-56 rounded border border-zinc-200 object-contain"
-                          />
-                        ) : (
-                          <span className="text-xs text-zinc-400 italic">
-                            [Hình ảnh: {block.path}]
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    {block.type === "mathBlock" && (
-                      <div className="my-1 px-3 py-1.5 bg-indigo-50 border border-indigo-200 rounded font-mono text-xs text-indigo-900 text-center">
-                        \[ {block.latex} \]
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Inline quick-action bar when block is selected */}
-                {isSelected && (
-                  <div
-                    className="mt-1.5 ml-14 flex flex-wrap items-center gap-1 pt-1 border-t border-indigo-200/70"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {isHeadingCapable &&
-                      ([1, 2, 3, 0] as const).map((lv) => (
-                        <button
-                          key={lv}
-                          type="button"
-                          onClick={() => {
-                            if (role) onSetBlockRole(block.blockIndex, undefined);
-                            onSetHeadingLevel(block.blockIndex, lv);
-                          }}
-                          className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
-                            !role && level === lv
-                              ? "bg-indigo-600 text-white"
-                              : "bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-100"
-                          }`}
-                        >
-                          {lv === 0 ? "Thường" : `H${lv}`}
-                        </button>
-                      ))}
-                    {!isHeadingCapable && (
-                      <button
-                        type="button"
-                        onClick={() => onSetBlockRole(block.blockIndex, undefined)}
-                        className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
-                          !role
-                            ? "bg-indigo-600 text-white"
-                            : "bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-100"
-                        }`}
-                      >
-                        Giữ nội dung
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onSetBlockRole(
-                          block.blockIndex,
-                          role === "cover" ? undefined : "cover"
-                        )
-                      }
-                      className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
-                        role === "cover"
-                          ? "bg-amber-500 text-white"
-                          : "bg-white border border-amber-300 text-amber-800 hover:bg-amber-50"
-                      }`}
-                    >
-                      Thông tin bìa
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onSetBlockRole(
-                          block.blockIndex,
-                          role === "skip" ? undefined : "skip"
-                        )
-                      }
-                      className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
-                        role === "skip"
-                          ? "bg-red-600 text-white"
-                          : "bg-white border border-red-300 text-red-700 hover:bg-red-50"
-                      }`}
-                    >
-                      Bỏ qua
-                    </button>
-                  </div>
-                )}
-              </div>
+                block={block}
+                mediaUrls={mediaUrls}
+                level={level}
+                role={role}
+                isAutoCover={isAutoCover}
+                isSelected={selectedBlockIndex === block.blockIndex}
+                registerRef={registerRef}
+                onSelectBlock={onSelectBlock}
+                onSetHeadingLevel={onSetHeadingLevel}
+                onSetBlockRole={onSetBlockRole}
+              />
             );
           })}
         </div>

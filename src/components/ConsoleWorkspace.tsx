@@ -63,6 +63,13 @@ export function ConsoleWorkspace() {
     log?: string;
     diagnostics?: import("@/lib/preview/diagnostics").LatexDiagnostic[];
   }>({ state: "idle", message: "" });
+  const [compiledPdfUrl, setCompiledPdfUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (compiledPdfUrl) URL.revokeObjectURL(compiledPdfUrl);
+    };
+  }, [compiledPdfUrl]);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [uploadState, setUploadState] = useState<{
     open: boolean;
@@ -353,11 +360,7 @@ export function ConsoleWorkspace() {
           type: "application/pdf",
         });
         const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `${activeMainFile.replace(/\.tex$/i, "") || "document"}.pdf`;
-        a.click();
-        URL.revokeObjectURL(url);
+        setCompiledPdfUrl(url);
         const warns = outcome.diagnostics.filter((d) => d.severity === "warning").length;
         setPdfCompileStatus({
           state: "done",
@@ -543,6 +546,8 @@ export function ConsoleWorkspace() {
           onPatchFile={handlePatchFile}
           onCompilePdf={handleCompilePdf}
           pdfCompileStatus={pdfCompileStatus}
+          compiledPdfUrl={compiledPdfUrl}
+          compiledPdfFilename={`${activeMainFile.replace(/\.tex$/i, "") || "document"}.pdf`}
         />
       </main>
 

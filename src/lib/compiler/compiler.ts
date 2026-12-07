@@ -286,7 +286,23 @@ export async function compileProject(
   try {
     const result = await Promise.race([compilePromise, timeoutPromise]);
     if (timeoutId) clearTimeout(timeoutId);
-    const log = result.log ?? "";
+    let log = result.log ?? "";
+    if (Array.isArray(result.logs)) {
+      const extra = result.logs
+        .map((entry) => {
+          const parts: string[] = [];
+          if (entry.log && !log.includes(entry.log.slice(0, 120))) {
+            parts.push(`--- ${entry.cmd} (.log) ---\n${entry.log}`);
+          }
+          if (entry.stderr && !log.includes(entry.stderr)) {
+            parts.push(`--- ${entry.cmd} (stderr) ---\n${entry.stderr}`);
+          }
+          return parts.join("\n");
+        })
+        .filter(Boolean)
+        .join("\n\n");
+      if (extra) log = log ? `${log}\n\n${extra}` : extra;
+    }
     const logDiags = parseTexLog(log, mainTexPath);
     return {
       success: result.success && !!result.pdf,
