@@ -188,11 +188,22 @@ function mergePartsAndClean(sections: DocxSection[]): DocxSection[] {
  * and re-runs extractCoverMetadata on the first section (so demoting a
  * misdetected cover heading back to 0 restores the cover metadata).
  */
+export type BlockRoleOverride = "cover" | "skip";
+
+/**
+ * Partition a flat RawDocxBlock stream into DocxSections using optional
+ * per-paragraph heading overrides (keyed by blockIndex) and optional
+ * block role overrides ("cover" keeps the block for cover metadata only;
+ * "skip" omits it from the generated LaTeX output). Pure synchronous work,
+ * so the UI can re-split immediately when the user toggles a heading level.
+ */
 export function buildSectionsFromBlocks(
   rawBlocks: RawDocxBlock[],
-  headingOverrides: Record<number, 0 | 1 | 2 | 3> = {}
+  headingOverrides: Record<number, 0 | 1 | 2 | 3> = {},
+  blockRoleOverrides: Record<number, BlockRoleOverride> = {}
 ): { sections: DocxSection[]; metadata?: DocxCoverMetadata } {
   const sections: DocxSection[] = [];
+  const coverBlocks: DocxBlock[] = [];
   let currentSection: DocxSection = {
     id: "sec-0",
     title: "Phần mở đầu",
@@ -205,8 +216,29 @@ export function buildSectionsFromBlocks(
     }
     currentSection.blocks.push(block);
   };
+  const toCoverBlock = (block: RawDocxBlock): DocxBlock | null => {
+    if (block.type === "paragraph") return { type: "paragraph", runs: block.runs };
+    if (block.type === "listItem") {
+      return { type: "listItem", ordered: block.ordered, level: block.level, runs: block.runs };
+    }
+    if (block.type === "mathBlock") return { type: "mathBlock", latex: block.latex };
+    if (block.type === "image") {
+      return { type: "image", path: block.path, displayWidthCm: block.displayWidthCm };
+    }
+    if (block.type === "table") return { type: "table", rows: block.rows };
+    return null;
+  };
 
   for (const block of rawBlocks) {
+    const role = blockRoleOverrides[block.blockIndex];
+    if (role === "skip") {
+      continue;
+    }
+    if (role === "cover") {
+      const cb = toCoverBlock(block);
+      if (cb) coverBlocks.push(cb);
+      continue;
+    }
     if (block.type === "paragraph") {
       const override = headingOverrides[block.blockIndex];
       const level =
@@ -269,6 +301,45 @@ export function buildSectionsFromBlocks(
       continue;
     }
     if (block.type === "listItem") {
+      const override = headingOverrides[block.blockIndex];
+      const listText = block.runs
+        .filter((r) => r.type === "text")
+        .map((r) => r.text ?? "")
+        .join("")
+        .trim();
+      if (override === 1 && listText) {
+        if (currentSection.blocks.length > 0 || currentSection.id !== "sec-0") {
+          sections.push(currentSection);
+        }
+        currentSection = {
+          id: `sec-${sections.length + 1}`,
+          title: listText,
+          level: 1,
+          blocks: [],
+          startBlockIndex: block.blockIndex,
+        };
+        currentSection.blocks.push({
+          type: "heading",
+          level: 1,
+          text: listText,
+          runs: block.runs,
+          styled: false,
+        });
+        continue;
+      }
+      if (override !== undefined && override >= 2 && listText) {
+        pushBlock(
+          {
+            type: "heading",
+            level: override,
+            text: listText,
+            runs: block.runs,
+            styled: false,
+          },
+          block.blockIndex
+        );
+        continue;
+      }
       pushBlock(
         { type: "listItem", ordered: block.ordered, level: block.level, runs: block.runs },
         block.blockIndex
@@ -297,9 +368,21 @@ export function buildSectionsFromBlocks(
   }
 
   const outSections = mergePartsAndClean(sections);
+  const coverSourceSection: DocxSection | undefined =
+    coverBlocks.length > 0
+      ? {
+          id: "sec-cover",
+          title: "Phần mở đầu",
+          level: 1,
+          blocks: [
+            ...coverBlocks,
+            ...(outSections[0]?.title === "Phần mở đầu" ? outSections[0].blocks : []),
+          ],
+        }
+      : outSections[0];
   return {
     sections: outSections,
-    metadata: extractCoverMetadata(outSections[0]),
+    metadata: extractCoverMetadata(coverSourceSection),
   };
 }
 
@@ -634,7 +717,7 @@ export function computeBodyFontSize(
 }
 
 const FRONT_BACK_MATTER_KEYWORDS =
-  /^(LỜI CẢM ƠN|TÓM TẮT.*|LỜI MỞ ĐẦU.*|MỞ ĐẦU|KẾT LUẬN.*|TÀI LIỆU THAM KHẢO|PHỤ LỤC|DANH MỤC TỪ VIẾT TẮT|DANH SÁCH BẢNG BIỂU|DANH SÁCH HÌNH VẼ|MỤC LỤC NỘI DUNG|MỤC LỤC)$/i;
+  /^(LỜI CẢM ƠN|TÓM TẮT.*|LỜI MỞ ĐẦU.*|MỞ ĐẦU|KẾT LUẬN.*|TÀI LIỆU THAM KHẢO|PHỤ LỤC|DANH MỤC TỪ VIẾT TẮT|DANH SÁCH BẢNG BIỂU|DANH SÁCH HÌNH VẼ|DANH MỤC HÌNH.*|DANH MỤC BẢNG.*|MỤC LỤC NỘI DUNG|MỤC LỤC)$/i;
 
 /**
  * Word Table-of-Contents entries: a TOC\d* style, or a heading-like line
@@ -695,9 +778,6 @@ export function scoreHeadingCandidate(
   });
 
   if (signals.isToc) return none(["Mục lục"]);
-  if (signals.isListItem && signals.styleLevel === 0) {
-    return none(["Mục liệt kê"]);
-  }
   if (trimmed.length === 0) return none(["Đoạn trống"]);
   if (trimmed.length > 110) return none(["Quá dài (>110 ký tự)"]);
 
@@ -713,11 +793,9 @@ export function scoreHeadingCandidate(
     return none(["Chú thích bảng/hình"]);
   }
 
-  // Structural keyword patterns beat the Word style, exactly like the old
-  // detectHeadingLevel: a Heading2-styled "Chương 8: ..." is still a
-  // chapter (level 1) — it becomes its own section, and the PHẦN merge
-  // then demotes its unstyled subheadings one level deeper. Checking the
-  // style first would keep it a \section and lose that demotion.
+  // Structural keyword patterns beat the Word style, and also beat
+  // accidental Word bullet/list numbering (e.g. "Mục Lục" or "LỜI MỞ ĐẦU"
+  // carrying <w:numPr>).
   if (/^(PHẦN|PART)\s+\d+/i.test(trimmed) && trimmed.length <= 90) {
     return { confidence: "certain", suggestedLevel: 1, reasons: ["PHẦN"] };
   }
@@ -726,6 +804,10 @@ export function scoreHeadingCandidate(
   }
   if (trimmed.length <= 90 && FRONT_BACK_MATTER_KEYWORDS.test(trimmed)) {
     return { confidence: "certain", suggestedLevel: 1, reasons: ["Tiêu đề mục"] };
+  }
+
+  if (signals.isListItem && signals.styleLevel === 0) {
+    return none(["Mục liệt kê"]);
   }
 
   if (signals.styleLevel > 0) {
@@ -1190,7 +1272,12 @@ export async function parseDocx(buffer: ArrayBuffer): Promise<ParsedDocx> {
             ),
           }
         : undefined;
-      if (numPr && signals.styleLevel === 0) {
+      const trimmedPlain = plainText.trim();
+      const isStructuralListHeading =
+        trimmedPlain.length <= 90 &&
+        (/^(PHẦN|PART|CHƯƠNG|CHAPTER)\s+\d+/i.test(trimmedPlain) ||
+          FRONT_BACK_MATTER_KEYWORDS.test(trimmedPlain));
+      if (numPr && signals.styleLevel === 0 && !isStructuralListHeading) {
         rawBlocks.push({
           type: "listItem",
           blockIndex: blockIndex++,
@@ -1252,22 +1339,36 @@ export async function parseDocx(buffer: ArrayBuffer): Promise<ParsedDocx> {
   }
 
   // Cover guard: before the first structural heading, visual-only signals
-  // are cover-page formatting, not headings. A real cover title is big,
-  // bold, centred and all-caps — exactly the signals a heading has — so
-  // without this guard "BÁO CÁO BÀI TẬP LỚN" (18pt bold centred caps)
-  // would split into its own chapter and break cover metadata extraction.
-  // If the document has no structural heading at all (an all-Normal file),
-  // visual headings apply normally. Explicit user overrides still win:
-  // buildSectionsFromBlocks applies them regardless of confidence.
-  const structuralIdx = paragraphBlocks.findIndex(
-    (b) => b.confidence === "certain" && isStructuralCertain(b)
+  // (and even accidental Word Heading styles on institutional cover lines
+  // like "HỌC VIỆN CÔNG NGHỆ BƯU CHÍNH VIỄN THÔNG") are cover-page
+  // formatting, not chapters. Look for the first real chapter / matter /
+  // numbered-section heading first; only fall back to styled Heading 1-6
+  // if the document has no keyword/numbered structural heading.
+  const isCoverInstitutionalLine = (text: string): boolean =>
+    /^(HỌC VIỆN|TRƯỜNG ĐẠI HỌC|ĐẠI HỌC|KHOA\s|BỘ GIÁO DỤC|BÁO CÁO|ĐỀ TÀI:|HÀ NỘI,?\s+NĂM)/i.test(
+      text.trim()
+    );
+  const nonCoverStructuralIdx = paragraphBlocks.findIndex(
+    (b) =>
+      b.confidence === "certain" &&
+      isStructuralCertain(b) &&
+      !isCoverInstitutionalLine(b.plainText)
   );
+  const structuralIdx =
+    nonCoverStructuralIdx >= 0
+      ? nonCoverStructuralIdx
+      : paragraphBlocks.findIndex(
+          (b) => b.confidence === "certain" && isStructuralCertain(b)
+        );
   if (structuralIdx >= 0) {
     const firstStructuralBlockIndex =
       paragraphBlocks[structuralIdx].blockIndex;
     for (const pb of paragraphBlocks) {
       if (pb.blockIndex >= firstStructuralBlockIndex) break;
-      if (pb.confidence !== "none" && !isStructuralCertain(pb)) {
+      if (
+        pb.confidence !== "none" &&
+        (!isStructuralCertain(pb) || isCoverInstitutionalLine(pb.plainText))
+      ) {
         pb.confidence = "none";
         pb.suggestedLevel = 0;
         pb.reasons = [...pb.reasons, "Trang bìa"];

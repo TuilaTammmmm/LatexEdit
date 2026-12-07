@@ -1065,4 +1065,82 @@ describe("docx-to-latex converter", () => {
       "\\includegraphics[width=0.9\\textwidth]{Figures/fig-01.png}"
     );
   });
+
+  it("guards styled Heading1 institutional cover lines and promotes bulleted front-matter headings", async () => {
+    const zip = new JSZip();
+    zip.file(
+      "word/styles.xml",
+      `<?xml version="1.0" encoding="UTF-8"?>
+      <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style>
+      </w:styles>`
+    );
+    zip.file(
+      "word/numbering.xml",
+      `<?xml version="1.0" encoding="UTF-8"?>
+      <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum>
+        <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+      </w:numbering>`
+    );
+    zip.file(
+      "word/document.xml",
+      `<?xml version="1.0" encoding="UTF-8"?>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:body>
+          <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>HỌC VIỆN CÔNG NGHỆ BƯU CHÍNH VIỄN THÔNG</w:t></w:r></w:p>
+          <w:p><w:r><w:t>BÁO CÁO BÀI TẬP LỚN</w:t></w:r></w:p>
+          <w:p><w:r><w:t>ĐỀ TÀI: HỆ THỐNG QUẢN LÝ PHÒNG KHÁM</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Giảng viên hướng dẫn:</w:t></w:r></w:p>
+          <w:p><w:r><w:t>ThS. Vũ Đình Tân</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Sinh viên thực hiện:</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Vũ Minh Quyết</w:t></w:r></w:p>
+          <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>LỜI MỞ ĐẦU</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Nội dung lời mở đầu.</w:t></w:r></w:p>
+          <w:p><w:r><w:t>CHƯƠNG 1: TỔNG QUAN</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Nội dung chương 1.</w:t></w:r></w:p>
+        </w:body>
+      </w:document>`
+    );
+    const buf = await zip.generateAsync({ type: "arraybuffer" });
+    const parsed = await parseDocx(buf);
+    expect(parsed.sections[0].title).toBe("Phần mở đầu");
+    expect(parsed.metadata?.supervisor).toBe("ThS. Vũ Đình Tân");
+    expect(parsed.metadata?.authors).toEqual(["Vũ Minh Quyết"]);
+    expect(parsed.sections.map((s) => s.title)).toEqual([
+      "Phần mở đầu",
+      "LỜI MỞ ĐẦU",
+      "TỔNG QUAN",
+    ]);
+  });
+
+  it("respects blockRoleOverrides for cover and skip in buildSectionsFromBlocks", async () => {
+    const zip = new JSZip();
+    zip.file(
+      "word/document.xml",
+      `<?xml version="1.0" encoding="UTF-8"?>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:body>
+          <w:p><w:r><w:t>CHƯƠNG 1: MỞ ĐẦU</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Giảng viên hướng dẫn:</w:t></w:r></w:p>
+          <w:p><w:r><w:t>TS. Nguyễn Văn A</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Dòng rác cần bỏ qua</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Nội dung chính.</w:t></w:r></w:p>
+        </w:body>
+      </w:document>`
+    );
+    const buf = await zip.generateAsync({ type: "arraybuffer" });
+    const parsed = await parseDocx(buf);
+    const { sections, metadata } = buildSectionsFromBlocks(
+      parsed.rawBlocks,
+      {},
+      { 1: "cover", 2: "cover", 3: "skip" }
+    );
+    expect(metadata?.supervisor).toBe("TS. Nguyễn Văn A");
+    expect(sections).toHaveLength(1);
+    const bodyText = JSON.stringify(sections[0].blocks);
+    expect(bodyText).toContain("Nội dung chính.");
+    expect(bodyText).not.toContain("TS. Nguyễn Văn A");
+    expect(bodyText).not.toContain("Dòng rác cần bỏ qua");
+  });
 });

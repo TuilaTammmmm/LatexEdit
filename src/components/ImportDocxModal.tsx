@@ -1,8 +1,26 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { FileUp, Merge, X, Sparkles, AlertTriangle, ChevronDown, ChevronRight } from "lucide-react";
-import { parseDocx, buildSectionsFromBlocks, type ParsedDocx, type DocxCoverMetadata, type RawDocxBlock } from "@/lib/docx/parser";
+import {
+  FileUp,
+  Merge,
+  X,
+  Sparkles,
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  BookOpen,
+  FileText,
+  Layers,
+} from "lucide-react";
+import {
+  parseDocx,
+  buildSectionsFromBlocks,
+  type BlockRoleOverride,
+  type ParsedDocx,
+  type DocxCoverMetadata,
+  type RawDocxBlock,
+} from "@/lib/docx/parser";
 import {
   applySplitPlan,
   buildSmartSplitPlan,
@@ -13,6 +31,11 @@ import {
   type VariablesData,
 } from "@/lib/splitter";
 import type { TemplateRecord, VirtualFileInput } from "@/lib/types";
+import {
+  DocxPreviewPane,
+  effectiveHeadingLevel,
+  rawBlockPlainText,
+} from "./DocxPreviewPane";
 
 interface ImportDocxModalProps {
   open: boolean;
@@ -27,7 +50,8 @@ interface ImportDocxModalProps {
   }) => Promise<void>;
 }
 
-type LeftFilter = "headers" | "short" | "all";
+type LeftFilter = "headers" | "cover_skip" | "short" | "all";
+type LeftTab = "picker" | "variables" | "latex";
 type RightPaneOverride = Partial<
   Pick<SplitSectionItem, "included" | "targetPath" | "kind">
 >;
@@ -39,15 +63,20 @@ function rightPaneKey(item: SplitSectionItem): string {
     : item.id;
 }
 
-/** Effective heading level of a raw paragraph block (override wins). */
-function effectiveLevel(
-  block: Extract<RawDocxBlock, { type: "paragraph" }>,
-  headingOverrides: Record<number, 0 | 1 | 2 | 3>
-): 0 | 1 | 2 | 3 {
-  const ov = headingOverrides[block.blockIndex];
-  if (ov !== undefined) return ov;
-  return block.confidence === "certain" ? block.suggestedLevel : 0;
-}
+const COVER_FIELD_BUTTONS: Array<{
+  field: keyof VariablesData;
+  label: string;
+}> = [
+  { field: "university", label: "Trường" },
+  { field: "department", label: "Khoa" },
+  { field: "title", label: "Tiêu đề" },
+  { field: "subtitle", label: "Tên đề tài" },
+  { field: "supervisor", label: "GVHD" },
+  { field: "authors", label: "Tác giả" },
+  { field: "degree", label: "Lớp/Nhóm" },
+  { field: "course", label: "Học phần" },
+  { field: "date", label: "Ngày/Năm" },
+];
 
 export function ImportDocxModal({
   open,
@@ -69,6 +98,9 @@ export function ImportDocxModal({
   const [headingOverrides, setHeadingOverrides] = useState<
     Record<number, 0 | 1 | 2 | 3>
   >({});
+  const [blockRoleOverrides, setBlockRoleOverrides] = useState<
+    Record<number, BlockRoleOverride>
+  >({});
   const [rightPaneOverrides, setRightPaneOverrides] = useState<
     Record<string, RightPaneOverride>
   >({});
@@ -76,12 +108,16 @@ export function ImportDocxModal({
   const [dirtyVarFields, setDirtyVarFields] = useState<Record<string, boolean>>(
     {}
   );
-  const [activeTab, setActiveTab] = useState<"sections" | "variables">("sections");
+  const [leftTab, setLeftTab] = useState<LeftTab>("picker");
   const [leftFilter, setLeftFilter] = useState<LeftFilter>("headers");
-  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
-  const [standaloneMode, setStandaloneMode] = useState<"auto" | "report" | "article">(
-    "auto"
+  const [selectedBlockIndex, setSelectedBlockIndex] = useState<number | null>(
+    null
   );
+  const [scrollTrigger, setScrollTrigger] = useState(0);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [standaloneMode, setStandaloneMode] = useState<
+    "auto" | "report" | "article"
+  >("auto");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -131,20 +167,21 @@ export function ImportDocxModal({
     });
 
   /**
-   * Re-partition from heading overrides and rebuild the split plan, keeping
-   * right-pane customizations (keyed by startBlockIndex) and refreshing
-   * cover variables the user has not edited. Pure in-memory work: the
-   * .docx ZIP is never re-read.
+   * Re-partition from heading + role overrides and rebuild the split plan,
+   * keeping right-pane customizations and refreshing cover variables the
+   * user has not edited. Pure in-memory work: the .docx ZIP is never re-read.
    */
   const recomputeFromOverrides = (
     nextHeadingOverrides: Record<number, 0 | 1 | 2 | 3>,
+    nextRoleOverrides: Record<number, BlockRoleOverride>,
     nextTemplate: TemplateRecord | undefined,
     nextRightOverrides: Record<string, RightPaneOverride> = rightPaneOverrides
   ) => {
     if (!parsed) return;
     const { sections, metadata } = buildSectionsFromBlocks(
       parsed.rawBlocks,
-      nextHeadingOverrides
+      nextHeadingOverrides,
+      nextRoleOverrides
     );
     if (metadata) {
       setVariables((v) => applyMetadata(v, metadata, dirtyVarFields));
@@ -164,16 +201,15 @@ export function ImportDocxModal({
       setParsed(result);
       setProjectName(file.name.replace(/\.docx$/i, "") || "Báo cáo mới");
       setHeadingOverrides({});
+      setBlockRoleOverrides({});
       setRightPaneOverrides({});
+      setSelectedBlockIndex(result.rawBlocks[0]?.blockIndex ?? null);
       setSelectedItemId(null);
       setStandaloneMode("auto");
       const plan = buildSmartSplitPlan(result, chosenTemplate);
       setSplitItems(plan.items);
       setMissingSlots(plan.missingSlots);
       setInspection(plan.inspection);
-      // Pre-fill the cover form from the Word cover page when the document
-      // has one (title, author + student ID, supervisor, course, class).
-      // Everything stays editable — this only replaces the placeholders.
       if (result.metadata) {
         setVariables((v) => applyMetadata(v, result.metadata!, {}));
       }
@@ -191,7 +227,7 @@ export function ImportDocxModal({
     setSelectedTemplateId(nextTplId);
     if (parsed) {
       const tpl = templates.find((t) => t.id === nextTplId);
-      recomputeFromOverrides(headingOverrides, tpl);
+      recomputeFromOverrides(headingOverrides, blockRoleOverrides, tpl);
     }
   };
 
@@ -199,9 +235,29 @@ export function ImportDocxModal({
     blockIndex: number,
     level: 0 | 1 | 2 | 3
   ) => {
-    const next = { ...headingOverrides, [blockIndex]: level };
-    setHeadingOverrides(next);
-    recomputeFromOverrides(next, chosenTemplate);
+    const nextHeading = { ...headingOverrides, [blockIndex]: level };
+    let nextRoles = blockRoleOverrides;
+    if (blockRoleOverrides[blockIndex]) {
+      nextRoles = { ...blockRoleOverrides };
+      delete nextRoles[blockIndex];
+      setBlockRoleOverrides(nextRoles);
+    }
+    setHeadingOverrides(nextHeading);
+    recomputeFromOverrides(nextHeading, nextRoles, chosenTemplate);
+  };
+
+  const handleBlockRole = (
+    blockIndex: number,
+    role: BlockRoleOverride | undefined
+  ) => {
+    const nextRoles = { ...blockRoleOverrides };
+    if (role) {
+      nextRoles[blockIndex] = role;
+    } else {
+      delete nextRoles[blockIndex];
+    }
+    setBlockRoleOverrides(nextRoles);
+    recomputeFromOverrides(headingOverrides, nextRoles, chosenTemplate);
   };
 
   const handleRightPaneChange = (
@@ -229,6 +285,27 @@ export function ImportDocxModal({
     setDirtyVarFields((d) => ({ ...d, [field]: true }));
   };
 
+  const handleAssignBlockToCoverField = (
+    block: RawDocxBlock,
+    field: keyof VariablesData
+  ) => {
+    const text = rawBlockPlainText(block).trim();
+    if (!text) return;
+    markVarDirty(field);
+    if (field === "authors") {
+      const lines = text
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      setVariables((v) => ({ ...v, authors: lines.length ? lines : [text] }));
+    } else {
+      setVariables((v) => ({ ...v, [field]: text }));
+    }
+    if (blockRoleOverrides[block.blockIndex] !== "cover") {
+      handleBlockRole(block.blockIndex, "cover");
+    }
+  };
+
   const handleConfirm = async () => {
     if (!parsed) return;
     setLoading(true);
@@ -251,6 +328,7 @@ export function ImportDocxModal({
       setMissingSlots([]);
       setInspection(undefined);
       setHeadingOverrides({});
+      setBlockRoleOverrides({});
       setRightPaneOverrides({});
       onClose();
     } catch (err) {
@@ -262,38 +340,59 @@ export function ImportDocxModal({
     }
   };
 
-  const paragraphBlocks = (parsed?.rawBlocks ?? []).filter(
-    (b): b is Extract<RawDocxBlock, { type: "paragraph" }> =>
-      b.type === "paragraph"
-  );
-  const leftRows = paragraphBlocks.filter((b) => {
+  const rawBlocks = parsed?.rawBlocks ?? [];
+  const selectedBlock =
+    selectedBlockIndex !== null
+      ? rawBlocks.find((b) => b.blockIndex === selectedBlockIndex) ?? null
+      : null;
+
+  const leftRows = rawBlocks.filter((b) => {
+    const role = blockRoleOverrides[b.blockIndex];
+    if (leftFilter === "cover_skip") {
+      return role === "cover" || role === "skip";
+    }
     if (leftFilter === "headers") {
-      return (
-        b.confidence !== "none" || headingOverrides[b.blockIndex] !== undefined
-      );
+      if (b.type === "paragraph") {
+        return (
+          b.confidence !== "none" ||
+          headingOverrides[b.blockIndex] !== undefined
+        );
+      }
+      if (b.type === "listItem") {
+        return headingOverrides[b.blockIndex] !== undefined;
+      }
+      return false;
     }
     if (leftFilter === "short") {
-      return b.plainText.trim().length > 0 && b.plainText.trim().length <= 100;
+      const t = rawBlockPlainText(b).trim();
+      return t.length > 0 && t.length <= 100;
     }
     return true;
   });
+
   const isFlatStandalone =
     !chosenTemplate &&
     splitItems.length === 1 &&
     splitItems[0].title === "Phần mở đầu";
 
+  const selectAndScroll = (blockIndex: number) => {
+    setSelectedBlockIndex(blockIndex);
+    setScrollTrigger((n) => n + 1);
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
       <div
         className={`bg-zinc-900 border border-zinc-700 rounded-xl w-full ${
-          parsed && activeTab === "sections" ? "max-w-6xl" : "max-w-4xl"
-        } max-h-[90vh] flex flex-col text-zinc-100 shadow-2xl`}
+          parsed ? "max-w-[96vw] xl:max-w-7xl h-[92vh]" : "max-w-3xl max-h-[90vh]"
+        } flex flex-col text-zinc-100 shadow-2xl overflow-hidden`}
       >
-        <div className="px-5 py-3.5 border-b border-zinc-800 flex items-center justify-between">
+        {/* Modal Header */}
+        <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-indigo-400" />
             <h2 className="font-semibold text-sm">
-              Nhập Word (.docx) &amp; Xem trước cấu trúc tách LaTeX
+              Nhập Word (.docx) — Chọn mục bên trái &amp; Xem trước Word bên phải
             </h2>
           </div>
           <button
@@ -305,16 +404,17 @@ export function ImportDocxModal({
           </button>
         </div>
 
-        <div className="p-5 overflow-y-auto flex-1 space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">
+        {/* Top Config Bar */}
+        <div className="px-4 py-3 border-b border-zinc-800/80 bg-zinc-900/60 shrink-0 space-y-2.5">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+            <div className="md:col-span-5">
+              <label className="block text-[11px] text-zinc-400 mb-1">
                 Mẫu cấu trúc (Template)
               </label>
               <select
                 value={selectedTemplateId}
                 onChange={(e) => handleTemplateChange(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-700 rounded px-3 py-2 text-xs text-zinc-100"
+                className="w-full bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1.5 text-xs text-zinc-100"
               >
                 <option value="">
                   Không dùng template — Tự tách theo mục Word (main.tex + Chapters/)
@@ -327,39 +427,57 @@ export function ImportDocxModal({
               </select>
             </div>
 
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">
+            <div className="md:col-span-4">
+              <label className="block text-[11px] text-zinc-400 mb-1">
                 Tên dự án
               </label>
               <input
                 type="text"
                 value={projectName}
                 onChange={(e) => setProjectName(e.target.value)}
-                className="w-full bg-zinc-950 border border-zinc-700 rounded px-3 py-2 text-xs text-zinc-100"
+                className="w-full bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1.5 text-xs text-zinc-100"
               />
+            </div>
+
+            <div className="md:col-span-3">
+              {parsed && (
+                <label className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded border border-zinc-700 hover:border-indigo-500 bg-zinc-950 cursor-pointer text-xs text-zinc-200 transition">
+                  <FileUp className="w-3.5 h-3.5 text-indigo-400" />
+                  <span>Chọn file .docx khác</span>
+                  <input
+                    type="file"
+                    accept=".docx"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) handleFileSelected(file);
+                    }}
+                  />
+                </label>
+              )}
             </div>
           </div>
 
-          <label className="flex flex-col items-center justify-center border-2 border-dashed border-zinc-700 hover:border-indigo-500 rounded-lg p-6 cursor-pointer bg-zinc-950/60 transition">
-            <FileUp className="w-6 h-6 text-indigo-400 mb-2" />
-            <span className="text-xs font-medium text-zinc-200">
-              {parsed
-                ? `Đã nạp ${splitItems.length} phần & ${parsed.media.length} hình ảnh — Chọn file .docx khác để thay thế`
-                : "Chọn hoặc kéo thả file Word (.docx) vào đây"}
-            </span>
-            <span className="text-[11px] text-zinc-500 mt-1">
-              Xử lý 100% tại trình duyệt, không gửi dữ liệu lên server
-            </span>
-            <input
-              type="file"
-              accept=".docx"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) handleFileSelected(file);
-              }}
-            />
-          </label>
+          {!parsed && (
+            <label className="flex flex-col items-center justify-center border-2 border-dashed border-zinc-700 hover:border-indigo-500 rounded-lg p-8 cursor-pointer bg-zinc-950/60 transition">
+              <FileUp className="w-7 h-7 text-indigo-400 mb-2" />
+              <span className="text-xs font-medium text-zinc-200">
+                Chọn hoặc kéo thả file Word (.docx) vào đây
+              </span>
+              <span className="text-[11px] text-zinc-500 mt-1">
+                Xử lý 100% tại trình duyệt — tự nhận diện Header &amp; Thông tin bìa, cho phép sửa lại trực tiếp
+              </span>
+              <input
+                type="file"
+                accept=".docx"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) handleFileSelected(file);
+                }}
+              />
+            </label>
+          )}
 
           {error && (
             <div className="flex items-center gap-2 text-xs text-red-300 bg-red-950/50 border border-red-800 rounded px-3 py-2">
@@ -367,44 +485,228 @@ export function ImportDocxModal({
               <span>{error}</span>
             </div>
           )}
+        </div>
 
-          {parsed && (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 border-b border-zinc-800">
+        {/* Main 2-Pane Workspace */}
+        {parsed && (
+          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 sm:p-4 overflow-hidden">
+            {/* LEFT PANE: Bảng chọn & Cấu hình */}
+            <div className="lg:col-span-5 xl:col-span-5 flex flex-col min-h-0 bg-zinc-950/70 border border-zinc-800 rounded-lg overflow-hidden">
+              {/* Left Tabs */}
+              <div className="flex items-center border-b border-zinc-800 bg-zinc-900/90 px-2 pt-1.5 gap-1 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setActiveTab("sections")}
-                  className={`px-3 py-1.5 text-xs font-medium border-b-2 ${
-                    activeTab === "sections"
+                  onClick={() => setLeftTab("picker")}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border-b-2 transition ${
+                    leftTab === "picker"
                       ? "border-indigo-500 text-indigo-300"
                       : "border-transparent text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
-                  Cây tách phần ({splitItems.length})
+                  <BookOpen className="w-3.5 h-3.5" />
+                  Bảng chọn mục
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab("variables")}
-                  className={`px-3 py-1.5 text-xs font-medium border-b-2 ${
-                    activeTab === "variables"
+                  onClick={() => setLeftTab("variables")}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border-b-2 transition ${
+                    leftTab === "variables"
                       ? "border-indigo-500 text-indigo-300"
                       : "border-transparent text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
-                  Thông tin bìa (Variables.tex)
+                  <FileText className="w-3.5 h-3.5" />
+                  Thông tin bìa
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLeftTab("latex")}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border-b-2 transition ${
+                    leftTab === "latex"
+                      ? "border-indigo-500 text-indigo-300"
+                      : "border-transparent text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  File LaTeX ({splitItems.length})
                 </button>
               </div>
 
-              {activeTab === "sections" ? (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                  {/* Left pane — Word paragraph outline & header picker */}
-                  <div className="space-y-2">
+              {/* Left Tab Content */}
+              <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+                {leftTab === "picker" && (
+                  <>
+                    {/* Active Selected Block Inspector */}
+                    <div className="bg-zinc-900 border border-zinc-700/80 rounded-lg p-2.5 space-y-2">
+                      {selectedBlock ? (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-indigo-300">
+                              Đang chọn khối #{selectedBlock.blockIndex} (
+                              {selectedBlock.type === "table"
+                                ? "Bảng"
+                                : selectedBlock.type === "image"
+                                  ? "Hình ảnh"
+                                  : selectedBlock.type === "listItem"
+                                    ? "Danh sách"
+                                    : selectedBlock.type === "mathBlock"
+                                      ? "Công thức"
+                                      : "Đoạn văn"}
+                              )
+                            </span>
+                            {selectedBlock.type === "paragraph" &&
+                              selectedBlock.reasons.length > 0 && (
+                                <span className="text-[10px] text-zinc-400 truncate max-w-[180px]">
+                                  {selectedBlock.reasons.join(" · ")}
+                                </span>
+                              )}
+                          </div>
+                          <div className="text-xs text-zinc-200 bg-zinc-950 border border-zinc-800 rounded px-2 py-1.5 max-h-16 overflow-y-auto break-words">
+                            {rawBlockPlainText(selectedBlock).trim() ||
+                              "(khối trống)"}
+                          </div>
+
+                          {/* Role selector buttons */}
+                          <div className="flex flex-wrap items-center gap-1">
+                            {(selectedBlock.type === "paragraph" ||
+                              selectedBlock.type === "listItem") &&
+                              ([1, 2, 3, 0] as const).map((lv) => {
+                                const role =
+                                  blockRoleOverrides[selectedBlock.blockIndex];
+                                const curLevel = effectiveHeadingLevel(
+                                  selectedBlock,
+                                  headingOverrides
+                                );
+                                const active = !role && curLevel === lv;
+                                return (
+                                  <button
+                                    key={lv}
+                                    type="button"
+                                    onClick={() =>
+                                      handleHeadingLevel(
+                                        selectedBlock.blockIndex,
+                                        lv
+                                      )
+                                    }
+                                    className={`px-2 py-1 rounded text-[11px] font-medium ${
+                                      active
+                                        ? "bg-indigo-600 text-white"
+                                        : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                                    }`}
+                                  >
+                                    {lv === 0 ? "Đoạn thường" : `Header ${lv}`}
+                                  </button>
+                                );
+                              })}
+
+                            {selectedBlock.type !== "paragraph" &&
+                              selectedBlock.type !== "listItem" && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleBlockRole(
+                                      selectedBlock.blockIndex,
+                                      undefined
+                                    )
+                                  }
+                                  className={`px-2 py-1 rounded text-[11px] font-medium ${
+                                    !blockRoleOverrides[selectedBlock.blockIndex]
+                                      ? "bg-indigo-600 text-white"
+                                      : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                                  }`}
+                                >
+                                  Giữ trong nội dung
+                                </button>
+                              )}
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleBlockRole(
+                                  selectedBlock.blockIndex,
+                                  blockRoleOverrides[
+                                    selectedBlock.blockIndex
+                                  ] === "cover"
+                                    ? undefined
+                                    : "cover"
+                                )
+                              }
+                              className={`px-2 py-1 rounded text-[11px] font-medium ${
+                                blockRoleOverrides[selectedBlock.blockIndex] ===
+                                "cover"
+                                  ? "bg-amber-600 text-white"
+                                  : "bg-zinc-800 text-amber-300 hover:bg-zinc-700"
+                              }`}
+                            >
+                              Thông tin bìa
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleBlockRole(
+                                  selectedBlock.blockIndex,
+                                  blockRoleOverrides[
+                                    selectedBlock.blockIndex
+                                  ] === "skip"
+                                    ? undefined
+                                    : "skip"
+                                )
+                              }
+                              className={`px-2 py-1 rounded text-[11px] font-medium ${
+                                blockRoleOverrides[selectedBlock.blockIndex] ===
+                                "skip"
+                                  ? "bg-red-600 text-white"
+                                  : "bg-zinc-800 text-red-300 hover:bg-zinc-700"
+                              }`}
+                            >
+                              Bỏ qua
+                            </button>
+                          </div>
+
+                          {/* Quick assign to cover variable */}
+                          {(selectedBlock.type === "paragraph" ||
+                            selectedBlock.type === "listItem" ||
+                            selectedBlock.type === "table") && (
+                            <div className="pt-1 border-t border-zinc-800 space-y-1">
+                              <div className="text-[10px] text-zinc-400">
+                                Gán nhanh nội dung này vào trường bìa (tự đánh dấu Bìa):
+                              </div>
+                              <div className="flex flex-wrap gap-1">
+                                {COVER_FIELD_BUTTONS.map(({ field, label }) => (
+                                  <button
+                                    key={field}
+                                    type="button"
+                                    onClick={() =>
+                                      handleAssignBlockToCoverField(
+                                        selectedBlock,
+                                        field
+                                      )
+                                    }
+                                    className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-amber-700/60 text-[10px] text-zinc-300 hover:text-amber-100 border border-zinc-700"
+                                  >
+                                    + {label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <p className="text-[11px] text-zinc-400">
+                          Nhấp vào bất kỳ đoạn, bảng hay hình nào ở Word Preview bên phải (hoặc danh sách bên dưới) để đặt làm Header 1/2/3, Thông tin bìa hoặc Bỏ qua.
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Filter bar */}
                     <div className="flex flex-wrap gap-1">
                       {(
                         [
                           ["headers", "Headers & Nghi ngờ"],
-                          ["short", "Dòng ngắn (≤100)"],
-                          ["all", "Tất cả đoạn"],
+                          ["cover_skip", "Bìa & Bỏ qua"],
+                          ["short", "Dòng ngắn"],
+                          ["all", "Tất cả"],
                         ] as Array<[LeftFilter, string]>
                       ).map(([key, label]) => (
                         <button
@@ -421,37 +723,70 @@ export function ImportDocxModal({
                         </button>
                       ))}
                       <span className="ml-auto text-[11px] text-zinc-500 self-center">
-                        {leftRows.length} đoạn
+                        {leftRows.length} mục
                       </span>
                     </div>
-                    <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
+
+                    {/* Outline / Filtered Blocks List */}
+                    <div className="space-y-1.5">
                       {leftRows.length === 0 && (
                         <p className="text-[11px] text-zinc-500 px-1 py-2">
-                          Không có đoạn nào khớp bộ lọc này.
+                          Không có mục nào khớp bộ lọc này.
                         </p>
                       )}
                       {leftRows.map((b) => {
-                        const level = effectiveLevel(b, headingOverrides);
+                        const role = blockRoleOverrides[b.blockIndex];
+                        const level =
+                          role === "cover" || role === "skip"
+                            ? 0
+                            : effectiveHeadingLevel(b, headingOverrides);
+                        const rawText = rawBlockPlainText(b).trim();
                         const snippet =
-                          b.plainText.trim().length > 120
-                            ? `${b.plainText.trim().slice(0, 120)}…`
-                            : b.plainText.trim();
-                        // The split section this paragraph starts (if any):
-                        // show where it goes so the tree and the LaTeX
-                        // structure read as one thing instead of two
-                        // disconnected panes.
+                          rawText.length > 100
+                            ? `${rawText.slice(0, 100)}…`
+                            : rawText;
                         const section = splitItems.find(
                           (it) => it.startBlockIndex === b.blockIndex
                         );
+                        const isSelected = selectedBlockIndex === b.blockIndex;
                         return (
                           <div
                             key={b.blockIndex}
-                            className={`bg-zinc-950 border border-zinc-800 rounded-md px-2.5 py-2 text-xs ${
-                              section && !section.included ? "opacity-60" : ""
+                            onClick={() => selectAndScroll(b.blockIndex)}
+                            className={`cursor-pointer rounded-md px-2.5 py-2 text-xs border transition ${
+                              isSelected
+                                ? "bg-indigo-950/50 border-indigo-500"
+                                : "bg-zinc-900/90 border-zinc-800 hover:border-zinc-700"
                             }`}
                           >
-                            <div className="text-zinc-200 leading-snug break-words">
-                              {snippet || <span className="text-zinc-600">(đoạn trống)</span>}
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="text-zinc-200 leading-snug break-words">
+                                {snippet || (
+                                  <span className="text-zinc-600">
+                                    (đoạn trống)
+                                  </span>
+                                )}
+                              </span>
+                              <span className="shrink-0">
+                                {role === "cover" ? (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-900/60 text-amber-300">
+                                    Bìa
+                                  </span>
+                                ) : role === "skip" ? (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-900/60 text-red-300">
+                                    Bỏ qua
+                                  </span>
+                                ) : level > 0 ? (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-900/70 text-indigo-200 font-semibold">
+                                    H{level}
+                                  </span>
+                                ) : b.type === "paragraph" &&
+                                  b.confidence === "suspect" ? (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-900/50 text-amber-300">
+                                    Nghi ngờ
+                                  </span>
+                                ) : null}
+                              </span>
                             </div>
                             {section && (
                               <div className="mt-1 font-mono text-[10px] text-sky-400/90 truncate">
@@ -459,67 +794,179 @@ export function ImportDocxModal({
                                 {!section.included ? " · bỏ chọn" : ""}
                               </div>
                             )}
-                            <div className="flex flex-wrap items-center gap-1 mt-1.5">
-                              {b.confidence === "certain" && (
-                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-900/60 text-emerald-300">
-                                  Heading {b.suggestedLevel}
-                                </span>
-                              )}
-                              {b.confidence === "suspect" && (
-                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-900/60 text-amber-300">
-                                  Nghi ngờ
-                                </span>
-                              )}
-                              {b.reasons.map((r) => (
-                                <span
-                                  key={r}
-                                  className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400"
-                                >
-                                  {r}
-                                </span>
-                              ))}
-                              <span className="ml-auto inline-flex gap-0.5">
-                                {([1, 2, 3, 0] as const).map((lv) => (
-                                  <button
-                                    key={lv}
-                                    type="button"
-                                    title={
-                                      lv === 0
-                                        ? "Để là đoạn thường"
-                                        : `Đặt làm Heading ${lv}`
-                                    }
-                                    onClick={() => handleHeadingLevel(b.blockIndex, lv)}
-                                    className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
-                                      level === lv
-                                        ? "bg-indigo-600 text-white"
-                                        : "bg-zinc-800 text-zinc-400 hover:bg-zinc-700"
-                                    }`}
-                                  >
-                                    {lv === 0 ? "Thường" : `H${lv}`}
-                                  </button>
-                                ))}
-                              </span>
-                            </div>
                           </div>
                         );
                       })}
                     </div>
-                  </div>
+                  </>
+                )}
 
-                  {/* Right pane — LaTeX output structure & template mapping */}
-                  <div className="space-y-2">
-                    <div className="text-[11px] text-zinc-500 px-1">
-                      Cấu trúc LaTeX sẽ xuất ({splitItems.length} phần)
+                {leftTab === "variables" && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    <div className="sm:col-span-2 text-[11px] text-zinc-400 bg-zinc-900 border border-zinc-800 rounded px-2.5 py-2">
+                      Hệ thống tự trích xuất từ trang bìa Word (nếu có). Bạn có thể sửa trực tiếp hoặc chọn khối bên Word Preview rồi bấm &ldquo;+ Trường bìa&rdquo;.
                     </div>
-                    <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
+                    <div>
+                      <label className="block text-zinc-400 mb-1">
+                        Trường / Học viện
+                      </label>
+                      <input
+                        type="text"
+                        value={variables.university}
+                        onChange={(e) => {
+                          markVarDirty("university");
+                          setVariables((v) => ({
+                            ...v,
+                            university: e.target.value,
+                          }));
+                        }}
+                        className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">
+                        Khoa / Bộ môn
+                      </label>
+                      <input
+                        type="text"
+                        value={variables.department}
+                        onChange={(e) => {
+                          markVarDirty("department");
+                          setVariables((v) => ({
+                            ...v,
+                            department: e.target.value,
+                          }));
+                        }}
+                        className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">
+                        Tiêu đề chính
+                      </label>
+                      <input
+                        type="text"
+                        value={variables.title}
+                        onChange={(e) => {
+                          markVarDirty("title");
+                          setVariables((v) => ({ ...v, title: e.target.value }));
+                        }}
+                        className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">
+                        Tên đề tài (Subtitle)
+                      </label>
+                      <input
+                        type="text"
+                        value={variables.subtitle}
+                        onChange={(e) => {
+                          markVarDirty("subtitle");
+                          setVariables((v) => ({
+                            ...v,
+                            subtitle: e.target.value,
+                          }));
+                        }}
+                        className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">
+                        Giảng viên hướng dẫn
+                      </label>
+                      <input
+                        type="text"
+                        value={variables.supervisor}
+                        onChange={(e) => {
+                          markVarDirty("supervisor");
+                          setVariables((v) => ({
+                            ...v,
+                            supervisor: e.target.value,
+                          }));
+                        }}
+                        className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">
+                        Lớp / Nhóm
+                      </label>
+                      <input
+                        type="text"
+                        value={variables.degree}
+                        onChange={(e) => {
+                          markVarDirty("degree");
+                          setVariables((v) => ({
+                            ...v,
+                            degree: e.target.value,
+                          }));
+                        }}
+                        className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">
+                        Học phần
+                      </label>
+                      <input
+                        type="text"
+                        value={variables.course}
+                        onChange={(e) => {
+                          markVarDirty("course");
+                          setVariables((v) => ({
+                            ...v,
+                            course: e.target.value,
+                          }));
+                        }}
+                        className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1">
+                        Địa điểm &amp; Năm
+                      </label>
+                      <input
+                        type="text"
+                        value={variables.date}
+                        onChange={(e) => {
+                          markVarDirty("date");
+                          setVariables((v) => ({ ...v, date: e.target.value }));
+                        }}
+                        className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-zinc-400 mb-1">
+                        Danh sách tác giả (mỗi người một dòng)
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={variables.authors.join("\n")}
+                        onChange={(e) => {
+                          markVarDirty("authors");
+                          setVariables((v) => ({
+                            ...v,
+                            authors: e.target.value.split("\n"),
+                          }));
+                        }}
+                        className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {leftTab === "latex" && (
+                  <div className="space-y-2">
+                    <div className="space-y-1.5">
                       {splitItems.map((item, idx) => {
                         const expanded = selectedItemId === item.id;
                         return (
                           <div
                             key={item.id}
-                            className="bg-zinc-950 border border-zinc-800 rounded-md px-3 py-2 text-xs"
+                            className="bg-zinc-900 border border-zinc-800 rounded-md px-2.5 py-2 text-xs"
                           >
-                            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                            <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
                               <input
                                 type="checkbox"
                                 checked={item.included}
@@ -532,46 +979,53 @@ export function ImportDocxModal({
                               />
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setSelectedItemId(expanded ? null : item.id)
-                                }
-                                className="flex items-center gap-1 font-medium text-zinc-200 min-w-0 text-left"
+                                onClick={() => {
+                                  setSelectedItemId(expanded ? null : item.id);
+                                  if (item.startBlockIndex !== undefined) {
+                                    selectAndScroll(item.startBlockIndex);
+                                  }
+                                }}
+                                className="flex items-center gap-1 font-medium text-zinc-200 min-w-0 text-left flex-1"
                               >
                                 {expanded ? (
                                   <ChevronDown className="w-3 h-3 shrink-0" />
                                 ) : (
                                   <ChevronRight className="w-3 h-3 shrink-0" />
                                 )}
-                                <span className="truncate max-w-[180px]">
-                                  {item.title}
-                                </span>
+                                <span className="truncate">{item.title}</span>
                               </button>
                               <select
                                 value={item.kind}
                                 onChange={(e) =>
                                   handleRightPaneChange(item, {
-                                    kind: e.target.value as SplitSectionItem["kind"],
+                                    kind: e.target
+                                      .value as SplitSectionItem["kind"],
                                   })
                                 }
                                 className="text-[10px] px-1 py-0.5 rounded bg-zinc-800 text-zinc-300 uppercase"
                               >
-                                {["chapter", "matter", "abstract", "appendix", "bibliography", "acronyms"].map(
-                                  (k) => (
-                                    <option key={k} value={k}>
-                                      {k}
-                                    </option>
-                                  )
-                                )}
+                                {[
+                                  "chapter",
+                                  "matter",
+                                  "abstract",
+                                  "appendix",
+                                  "bibliography",
+                                  "acronyms",
+                                ].map((k) => (
+                                  <option key={k} value={k}>
+                                    {k}
+                                  </option>
+                                ))}
                               </select>
                               {idx > 0 && (
                                 <button
                                   type="button"
                                   onClick={() => handleMergeWithPrevious(item)}
                                   title="Gộp vào phần ngay phía trên"
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px]"
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[10px]"
                                 >
                                   <Merge className="w-3 h-3" />
-                                  Gộp lên
+                                  Gộp
                                 </button>
                               )}
                             </div>
@@ -583,7 +1037,7 @@ export function ImportDocxModal({
                                   targetPath: e.target.value,
                                 })
                               }
-                              className="mt-1.5 w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 font-mono text-[11px] text-sky-300"
+                              className="mt-1.5 w-full bg-zinc-950 border border-zinc-700 rounded px-2 py-1 font-mono text-[11px] text-sky-300"
                             />
                             {item.note && (
                               <div className="mt-1 text-[11px] leading-snug text-amber-300/90">
@@ -591,7 +1045,7 @@ export function ImportDocxModal({
                               </div>
                             )}
                             {expanded && (
-                              <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-words bg-zinc-900 border border-zinc-800 rounded px-2 py-1.5 font-mono text-[10px] text-zinc-400">
+                              <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-words bg-zinc-950 border border-zinc-800 rounded px-2 py-1.5 font-mono text-[10px] text-zinc-400">
                                 {item.latexContent.slice(0, 2000)}
                                 {item.latexContent.length > 2000 ? "\n…" : ""}
                               </pre>
@@ -601,20 +1055,15 @@ export function ImportDocxModal({
                       })}
                     </div>
 
-                    {/* The missing-template-slots box used to live here
-                        ("Phần mẫu không có trong Word (N)" with a
-                        "Đã ẩn khỏi main.tex" label per slot). Removed at
-                        the user's request — the slots are still commented
-                        out of main.tex by applySplitPlan (missingSlots is
-                        still computed and passed on confirm), just no
-                        longer reported in the modal. */}
                     {isFlatStandalone && (
-                      <label className="flex items-center gap-2 bg-zinc-950 border border-zinc-800 rounded-md px-3 py-2 text-xs text-zinc-300 cursor-pointer">
+                      <label className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 rounded-md px-3 py-2 text-xs text-zinc-300 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={standaloneMode === "auto"}
                           onChange={(e) =>
-                            setStandaloneMode(e.target.checked ? "auto" : "report")
+                            setStandaloneMode(
+                              e.target.checked ? "auto" : "report"
+                            )
                           }
                           className="accent-indigo-500"
                         />
@@ -622,96 +1071,54 @@ export function ImportDocxModal({
                       </label>
                     )}
                   </div>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <label className="block text-zinc-400 mb-1">Tiêu đề chính</label>
-                    <input
-                      type="text"
-                      value={variables.title}
-                      onChange={(e) => {
-                        markVarDirty("title");
-                        setVariables((v) => ({ ...v, title: e.target.value }));
-                      }}
-                      className="w-full bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1.5"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-zinc-400 mb-1">Tên đề tài (Subtitle)</label>
-                    <input
-                      type="text"
-                      value={variables.subtitle}
-                      onChange={(e) => {
-                        markVarDirty("subtitle");
-                        setVariables((v) => ({ ...v, subtitle: e.target.value }));
-                      }}
-                      className="w-full bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1.5"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-zinc-400 mb-1">Giảng viên hướng dẫn</label>
-                    <input
-                      type="text"
-                      value={variables.supervisor}
-                      onChange={(e) => {
-                        markVarDirty("supervisor");
-                        setVariables((v) => ({ ...v, supervisor: e.target.value }));
-                      }}
-                      className="w-full bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1.5"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-zinc-400 mb-1">Trường / Học viện</label>
-                    <input
-                      type="text"
-                      value={variables.university}
-                      onChange={(e) => {
-                        markVarDirty("university");
-                        setVariables((v) => ({ ...v, university: e.target.value }));
-                      }}
-                      className="w-full bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1.5"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-zinc-400 mb-1">
-                      Danh sách tác giả (mỗi người một dòng)
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={variables.authors.join("\n")}
-                      onChange={(e) => {
-                        markVarDirty("authors");
-                        setVariables((v) => ({
-                          ...v,
-                          authors: e.target.value.split("\n"),
-                        }));
-                      }}
-                      className="w-full bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1.5"
-                    />
-                  </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
-          )}
-        </div>
 
-        <div className="px-5 py-3 border-t border-zinc-800 flex items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300"
-          >
-            Hủy
-          </button>
-          <button
-            type="button"
-            disabled={!parsed || loading}
-            onClick={handleConfirm}
-            className="px-4 py-1.5 rounded text-xs font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white"
-          >
-            {loading ? "Đang xử lý..." : "Tạo bộ file LaTeX"}
-          </button>
+            {/* RIGHT PANE: Full Word Preview */}
+            <div className="lg:col-span-7 xl:col-span-7 flex flex-col min-h-0">
+              <DocxPreviewPane
+                rawBlocks={rawBlocks}
+                media={parsed.media}
+                headingOverrides={headingOverrides}
+                blockRoleOverrides={blockRoleOverrides}
+                selectedBlockIndex={selectedBlockIndex}
+                scrollTrigger={scrollTrigger}
+                onSelectBlock={(idx) => {
+                  setSelectedBlockIndex(idx);
+                  if (leftTab !== "picker") setLeftTab("picker");
+                }}
+                onSetHeadingLevel={handleHeadingLevel}
+                onSetBlockRole={handleBlockRole}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Modal Footer */}
+        <div className="px-4 py-3 border-t border-zinc-800 flex items-center justify-between gap-2 shrink-0 bg-zinc-900">
+          <div className="text-[11px] text-zinc-400">
+            {parsed
+              ? `${splitItems.filter((i) => i.included).length}/${splitItems.length} phần sẽ được xuất · ${parsed.media.length} hình ảnh`
+              : "Chọn file .docx để bắt đầu"}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3 py-1.5 rounded text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-300"
+            >
+              Hủy
+            </button>
+            <button
+              type="button"
+              disabled={!parsed || loading}
+              onClick={handleConfirm}
+              className="px-4 py-1.5 rounded text-xs font-medium bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white"
+            >
+              {loading ? "Đang xử lý..." : "Tạo bộ file LaTeX"}
+            </button>
+          </div>
         </div>
       </div>
     </div>

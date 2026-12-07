@@ -1,0 +1,493 @@
+"use client";
+
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Search, ChevronsUp } from "lucide-react";
+import type {
+  BlockRoleOverride,
+  DocxRun,
+  DocxTableRow,
+  ExtractedMedia,
+  RawDocxBlock,
+} from "@/lib/docx/parser";
+
+interface DocxPreviewPaneProps {
+  rawBlocks: RawDocxBlock[];
+  media: ExtractedMedia[];
+  headingOverrides: Record<number, 0 | 1 | 2 | 3>;
+  blockRoleOverrides: Record<number, BlockRoleOverride>;
+  selectedBlockIndex: number | null;
+  scrollTrigger: number;
+  onSelectBlock: (blockIndex: number) => void;
+  onSetHeadingLevel: (blockIndex: number, level: 0 | 1 | 2 | 3) => void;
+  onSetBlockRole: (
+    blockIndex: number,
+    role: BlockRoleOverride | undefined
+  ) => void;
+}
+
+export function effectiveHeadingLevel(
+  block: RawDocxBlock,
+  headingOverrides: Record<number, 0 | 1 | 2 | 3>
+): 0 | 1 | 2 | 3 {
+  const ov = headingOverrides[block.blockIndex];
+  if (ov !== undefined) return ov;
+  if (block.type === "paragraph") {
+    return block.confidence === "certain" ? block.suggestedLevel : 0;
+  }
+  return 0;
+}
+
+export function rawBlockPlainText(block: RawDocxBlock): string {
+  if (block.type === "paragraph") return block.plainText;
+  if (block.type === "listItem") {
+    return block.runs
+      .filter((r) => r.type === "text")
+      .map((r) => r.text ?? "")
+      .join("");
+  }
+  if (block.type === "table") {
+    return block.rows
+      .map((row) =>
+        row.cells
+          .map((cell) =>
+            cell.runs
+              .filter((r) => r.type === "text")
+              .map((r) => r.text ?? "")
+              .join("")
+          )
+          .join(" | ")
+      )
+      .join("\n");
+  }
+  if (block.type === "mathBlock") return block.latex;
+  return `[Ảnh: ${block.path}]`;
+}
+
+function renderRuns(
+  runs: DocxRun[],
+  mediaUrls: Map<string, string>
+): React.ReactNode {
+  return runs.map((run, idx) => {
+    if (run.type === "math") {
+      return (
+        <span
+          key={idx}
+          className="font-mono text-[12px] bg-indigo-50 text-indigo-800 px-1 py-0.5 rounded mx-0.5"
+        >
+          ${run.mathLatex ?? ""}$
+        </span>
+      );
+    }
+    if (run.type === "image" && run.imagePath) {
+      const url = mediaUrls.get(run.imagePath);
+      return url ? (
+        <img
+          key={idx}
+          src={url}
+          alt={run.imagePath}
+          className="inline-block max-h-24 mx-1 align-middle rounded border border-zinc-200"
+        />
+      ) : (
+        <span key={idx} className="text-xs text-zinc-400 italic">
+          [{run.imagePath}]
+        </span>
+      );
+    }
+    const text = run.text ?? "";
+    if (!text) return null;
+    let node: React.ReactNode = text;
+    if (run.code) {
+      node = (
+        <code className="font-mono text-[12px] bg-zinc-100 px-1 rounded">
+          {node}
+        </code>
+      );
+    } else {
+      if (run.bold) node = <strong>{node}</strong>;
+      if (run.italic) node = <em>{node}</em>;
+      if (run.underline) node = <u>{node}</u>;
+    }
+    if (run.link) {
+      node = (
+        <span className="text-sky-700 underline decoration-sky-400">
+          {node}
+        </span>
+      );
+    }
+    return <React.Fragment key={idx}>{node}</React.Fragment>;
+  });
+}
+
+function renderTable(
+  rows: DocxTableRow[],
+  mediaUrls: Map<string, string>
+): React.ReactNode {
+  return (
+    <div className="overflow-x-auto my-1">
+      <table className="w-full border-collapse text-[12px] text-zinc-800 border border-zinc-300">
+        <tbody>
+          {rows.map((row, rIdx) => (
+            <tr
+              key={rIdx}
+              className={rIdx === 0 ? "bg-zinc-100 font-medium" : "bg-white"}
+            >
+              {row.cells.map((cell, cIdx) => {
+                if (cell.vMerge === "continue") return null;
+                return (
+                  <td
+                    key={cIdx}
+                    colSpan={cell.colSpan > 1 ? cell.colSpan : undefined}
+                    rowSpan={
+                      cell.rowSpan && cell.rowSpan > 1
+                        ? cell.rowSpan
+                        : undefined
+                    }
+                    className="border border-zinc-300 px-2 py-1 align-top"
+                  >
+                    {renderRuns(cell.runs, mediaUrls)}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function DocxPreviewPane({
+  rawBlocks,
+  media,
+  headingOverrides,
+  blockRoleOverrides,
+  selectedBlockIndex,
+  scrollTrigger,
+  onSelectBlock,
+  onSetHeadingLevel,
+  onSetBlockRole,
+}: DocxPreviewPaneProps) {
+  const [searchQuery, setSearchQuery] = useState("");
+  const containerRef = useRef<HTMLDivElement>(null);
+  const blockRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+
+  const mediaUrls = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of media) {
+      const copy = new Uint8Array(m.data);
+      const blob = new Blob([copy.buffer], { type: m.mimeType });
+      map.set(m.targetPath, URL.createObjectURL(blob));
+    }
+    return map;
+  }, [media]);
+
+  useEffect(() => {
+    return () => {
+      for (const url of mediaUrls.values()) {
+        URL.revokeObjectURL(url);
+      }
+    };
+  }, [mediaUrls]);
+
+  useEffect(() => {
+    if (selectedBlockIndex === null) return;
+    const el = blockRefs.current.get(selectedBlockIndex);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [selectedBlockIndex, scrollTrigger]);
+
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const visibleBlocks = useMemo(() => {
+    if (!trimmedQuery) return rawBlocks;
+    return rawBlocks.filter((b) =>
+      rawBlockPlainText(b).toLowerCase().includes(trimmedQuery)
+    );
+  }, [rawBlocks, trimmedQuery]);
+
+  return (
+    <div className="flex flex-col h-full min-h-0 bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden">
+      {/* Top toolbar */}
+      <div className="px-3 py-2 border-b border-zinc-800 bg-zinc-900/90 flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium text-zinc-200">
+          Word Preview ({rawBlocks.length} khối)
+        </span>
+        <div className="relative flex-1 min-w-[160px] max-w-xs">
+          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Tìm trong Word..."
+            className="w-full bg-zinc-950 border border-zinc-700 rounded pl-8 pr-2.5 py-1 text-xs text-zinc-100 placeholder:text-zinc-500"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() =>
+            containerRef.current?.scrollTo({ top: 0, behavior: "smooth" })
+          }
+          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-[11px] text-zinc-300"
+        >
+          <ChevronsUp className="w-3 h-3" />
+          Đầu trang
+        </button>
+        <div className="ml-auto hidden sm:flex items-center gap-1.5 text-[10px]">
+          <span className="px-1.5 py-0.5 rounded bg-indigo-600/20 text-indigo-300 border border-indigo-500/30">
+            H1/H2/H3
+          </span>
+          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+            Bìa
+          </span>
+          <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/30">
+            Bỏ qua
+          </span>
+        </div>
+      </div>
+
+      {/* Scrollable paper-like document view */}
+      <div
+        ref={containerRef}
+        className="flex-1 overflow-y-auto p-3 sm:p-4 bg-zinc-950"
+      >
+        <div className="bg-white text-zinc-900 rounded-md shadow-lg p-4 sm:p-6 space-y-1.5 min-h-full">
+          {visibleBlocks.length === 0 && (
+            <div className="text-center py-12 text-xs text-zinc-500">
+              Không tìm thấy nội dung khớp &ldquo;{searchQuery}&rdquo;.
+            </div>
+          )}
+
+          {visibleBlocks.map((block) => {
+            const role = blockRoleOverrides[block.blockIndex];
+            const level =
+              role === "cover" || role === "skip"
+                ? 0
+                : effectiveHeadingLevel(block, headingOverrides);
+            const isSelected = selectedBlockIndex === block.blockIndex;
+            const isHeadingCapable =
+              block.type === "paragraph" || block.type === "listItem";
+
+            let badge: React.ReactNode = null;
+            if (role === "cover") {
+              badge = (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
+                  Bìa
+                </span>
+              );
+            } else if (role === "skip") {
+              badge = (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-100 text-red-700 border border-red-300">
+                  Bỏ qua
+                </span>
+              );
+            } else if (level === 1) {
+              badge = (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-600 text-white">
+                  H1
+                </span>
+              );
+            } else if (level === 2) {
+              badge = (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-600 text-white">
+                  H2
+                </span>
+              );
+            } else if (level === 3) {
+              badge = (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-teal-600 text-white">
+                  H3
+                </span>
+              );
+            } else if (
+              block.type === "paragraph" &&
+              block.confidence === "suspect"
+            ) {
+              badge = (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200">
+                  Nghi ngờ
+                </span>
+              );
+            }
+
+            const rowBg = isSelected
+              ? "ring-2 ring-indigo-500 bg-indigo-50/60"
+              : role === "cover"
+                ? "bg-amber-50/70 border-l-4 border-amber-400"
+                : role === "skip"
+                  ? "bg-red-50/40 opacity-50 line-through"
+                  : level === 1
+                    ? "bg-indigo-50/40 border-l-4 border-indigo-500"
+                    : level === 2
+                      ? "bg-sky-50/30 border-l-4 border-sky-400"
+                      : level === 3
+                        ? "bg-teal-50/30 border-l-4 border-teal-400"
+                        : "hover:bg-zinc-50";
+
+            return (
+              <div
+                key={block.blockIndex}
+                ref={(el) => {
+                  if (el) blockRefs.current.set(block.blockIndex, el);
+                  else blockRefs.current.delete(block.blockIndex);
+                }}
+                onClick={() => onSelectBlock(block.blockIndex)}
+                className={`group rounded px-2 py-1.5 cursor-pointer transition ${rowBg}`}
+              >
+                <div className="flex items-start gap-2">
+                  <div className="w-12 shrink-0 pt-0.5 flex justify-end">
+                    {badge ?? (
+                      <span className="text-[10px] text-zinc-300 group-hover:text-zinc-400 select-none">
+                        #{block.blockIndex}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-w-0 text-[13px] leading-relaxed break-words">
+                    {block.type === "paragraph" && (
+                      <p
+                        className={`${
+                          block.signals.alignment === "center"
+                            ? "text-center"
+                            : ""
+                        } ${
+                          level === 1
+                            ? "text-base font-bold text-indigo-950"
+                            : level === 2
+                              ? "text-[14.5px] font-bold text-sky-950"
+                              : level === 3
+                                ? "text-[13.5px] font-semibold text-teal-950"
+                                : "text-zinc-800"
+                        }`}
+                      >
+                        {renderRuns(block.runs, mediaUrls)}
+                      </p>
+                    )}
+
+                    {block.type === "listItem" && (
+                      <div
+                        className={`flex items-start gap-1.5 ${
+                          level === 1
+                            ? "text-base font-bold text-indigo-950"
+                            : level === 2
+                              ? "text-[14.5px] font-bold text-sky-950"
+                              : level === 3
+                                ? "text-[13.5px] font-semibold text-teal-950"
+                                : "text-zinc-800"
+                        }`}
+                        style={{ paddingLeft: `${block.level * 16}px` }}
+                      >
+                        {level === 0 && (
+                          <span className="text-zinc-500 select-none">
+                            {block.ordered ? "•" : "•"}
+                          </span>
+                        )}
+                        <span>{renderRuns(block.runs, mediaUrls)}</span>
+                      </div>
+                    )}
+
+                    {block.type === "table" &&
+                      renderTable(block.rows, mediaUrls)}
+
+                    {block.type === "image" && (
+                      <div className="py-1 flex flex-col items-center">
+                        {mediaUrls.get(block.path) ? (
+                          <img
+                            src={mediaUrls.get(block.path)}
+                            alt={block.path}
+                            className="max-h-56 rounded border border-zinc-200 object-contain"
+                          />
+                        ) : (
+                          <span className="text-xs text-zinc-400 italic">
+                            [Hình ảnh: {block.path}]
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {block.type === "mathBlock" && (
+                      <div className="my-1 px-3 py-1.5 bg-indigo-50 border border-indigo-200 rounded font-mono text-xs text-indigo-900 text-center">
+                        \[ {block.latex} \]
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Inline quick-action bar when block is selected */}
+                {isSelected && (
+                  <div
+                    className="mt-1.5 ml-14 flex flex-wrap items-center gap-1 pt-1 border-t border-indigo-200/70"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {isHeadingCapable &&
+                      ([1, 2, 3, 0] as const).map((lv) => (
+                        <button
+                          key={lv}
+                          type="button"
+                          onClick={() => {
+                            if (role) onSetBlockRole(block.blockIndex, undefined);
+                            onSetHeadingLevel(block.blockIndex, lv);
+                          }}
+                          className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+                            !role && level === lv
+                              ? "bg-indigo-600 text-white"
+                              : "bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-100"
+                          }`}
+                        >
+                          {lv === 0 ? "Thường" : `H${lv}`}
+                        </button>
+                      ))}
+                    {!isHeadingCapable && (
+                      <button
+                        type="button"
+                        onClick={() => onSetBlockRole(block.blockIndex, undefined)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+                          !role
+                            ? "bg-indigo-600 text-white"
+                            : "bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-100"
+                        }`}
+                      >
+                        Giữ nội dung
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSetBlockRole(
+                          block.blockIndex,
+                          role === "cover" ? undefined : "cover"
+                        )
+                      }
+                      className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+                        role === "cover"
+                          ? "bg-amber-500 text-white"
+                          : "bg-white border border-amber-300 text-amber-800 hover:bg-amber-50"
+                      }`}
+                    >
+                      Thông tin bìa
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSetBlockRole(
+                          block.blockIndex,
+                          role === "skip" ? undefined : "skip"
+                        )
+                      }
+                      className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+                        role === "skip"
+                          ? "bg-red-600 text-white"
+                          : "bg-white border border-red-300 text-red-700 hover:bg-red-50"
+                      }`}
+                    >
+                      Bỏ qua
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
