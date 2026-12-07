@@ -23,6 +23,10 @@ function prepareTextForRemote(content: string, hasVietnam: boolean): string {
   if (hasVietnam) {
     out = out
       .replace(
+        /\\(?:usepackage|RequirePackage)\[T1\]\{fontenc\}/g,
+        "% T1 fontenc skipped (vietnam uses T5)"
+      )
+      .replace(
         /\\(?:usepackage|RequirePackage)(?:\[[^\]]*\])?\{fontspec\}/g,
         "% fontspec skipped for pdfLaTeX+vietnam"
       )
