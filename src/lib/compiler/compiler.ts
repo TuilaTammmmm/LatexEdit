@@ -71,6 +71,8 @@ export function getRunner(): BusyTexRunner {
       engineMode: "combined",
       preloadDataPackages: [
         `${BUSYTEX_BASE_PATH}/texlive-basic.js`,
+      ],
+      catalogDataPackages: [
         `${BUSYTEX_BASE_PATH}/texlive-recommended.js`,
         `${BUSYTEX_BASE_PATH}/texlive-extra.js`,
       ],
